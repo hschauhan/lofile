@@ -289,6 +289,27 @@ fn row(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// The way around a rectangle with round corners, back to its start.
+fn outline(r: Rect, radius: f32) -> Vec<Pos2> {
+    let inner = r.shrink(radius);
+    let corners = [
+        inner.right_bottom(),
+        inner.left_bottom(),
+        inner.left_top(),
+        inner.right_top(),
+    ];
+    let mut way = vec![];
+    for (i, c) in corners.iter().enumerate() {
+        for s in 0..=10 {
+            let quarter = i as f32 + s as f32 / 10.0;
+            let a = quarter * std::f32::consts::FRAC_PI_2;
+            way.push(*c + radius * Vec2::angled(a))
+        }
+    }
+    way.push(way[0]);
+    way
+}
+
 /// A question in the middle of the window.
 fn middle(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ui.vertical_centered(|ui| {
@@ -554,20 +575,13 @@ impl Gui {
         // A broken line says: something can be put here.
         let r = inner.response.rect.shrink(1.0);
         let ink = if over { p.accent } else { p.dim };
-        let edge = [
-            r.left_top() + vec2(14.0, 0.0),
-            r.right_top() - vec2(14.0, 0.0),
-            r.right_top() + vec2(0.0, 14.0),
-            r.right_bottom() - vec2(0.0, 14.0),
-            r.right_bottom() - vec2(14.0, 0.0),
-            r.left_bottom() + vec2(14.0, 0.0),
-            r.left_bottom() - vec2(0.0, 14.0),
-            r.left_top() + vec2(0.0, 14.0),
-        ];
-        for side in edge.as_chunks::<2>().0 {
-            let pen = Stroke::new(1.2, ink);
-            ui.painter().extend(Shape::dashed_line(side, pen, 6.0, 5.0));
-        }
+        let edge = outline(r, 13.0);
+        let long: f32 = edge.windows(2).map(|p| p[0].distance(p[1])).sum();
+        // The last gap is as wide as all others.
+        let step = long / (long / 11.0).round();
+        let pen = Stroke::new(1.2, ink);
+        ui.painter()
+            .extend(Shape::dashed_line(&edge, pen, 6.0, step - 6.0));
         if choose {
             self.choose(Choose::Files(None))
         }
