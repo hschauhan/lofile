@@ -15,8 +15,8 @@ pub enum Mood {
     Trouble,
 }
 
-const PINK: [f32; 3] = [244.0, 114.0, 182.0];
-const ROSE: [f32; 3] = [190.0, 24.0, 93.0];
+const LIGHT: [f32; 3] = [77.0, 182.0, 172.0];
+const DEEP: [f32; 3] = [0.0, 106.0, 96.0];
 const GREY: [f32; 3] = [140.0, 148.0, 163.0];
 
 /// Whether a point belongs to a line with round ends.
@@ -78,7 +78,7 @@ fn colour(x: f32, y: f32, mood: Mood) -> Option<[f32; 3]> {
         let d = (x - 0.79).hypot(y - 0.21);
         if d < 0.17 {
             return Some(match mood {
-                Mood::Moving => [22.0, 163.0, 74.0],
+                Mood::Moving => [251.0, 146.0, 60.0],
                 _ => [220.0, 38.0, 38.0],
             });
         }
@@ -92,9 +92,9 @@ fn colour(x: f32, y: f32, mood: Mood) -> Option<[f32; 3]> {
     if mood == Mood::Trouble {
         return Some(GREY);
     }
-    let mut c = PINK;
+    let mut c = LIGHT;
     for k in 0..3 {
-        c[k] += (ROSE[k] - c[k]) * (x + y) / 2.0
+        c[k] += (DEEP[k] - c[k]) * (x + y) / 2.0
     }
     Some(c)
 }

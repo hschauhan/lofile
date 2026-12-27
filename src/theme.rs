@@ -5,8 +5,9 @@
 
 use eframe::egui::*;
 
-/// The colour of LoFile.
-pub const ROSE: Color32 = Color32::from_rgb(0xBE, 0x18, 0x5D);
+/// The colour of LocalSend: all others here are from the same palette, which
+/// Material makes from teal, #009688.
+pub const GREEN: Color32 = Color32::from_rgb(0x00, 0x6A, 0x60);
 
 /// The colours of the light or the dark theme.
 pub struct Pal {
@@ -29,32 +30,32 @@ pub fn pal(ui: &Ui) -> Pal {
     let c = Color32::from_rgb;
     if ui.visuals().dark_mode {
         Pal {
-            back: c(0x12, 0x16, 0x1E),
-            side: c(0x0D, 0x12, 0x14),
-            card: c(0x1B, 0x21, 0x2C),
-            line: c(0x2D, 0x36, 0x46),
-            text: c(0xEC, 0xF3, 0xF4),
-            dim: c(0x9E, 0xAB, 0xC0),
-            accent: c(0xF9, 0xA8, 0xD4),
-            soft: c(0x4A, 0x1A, 0x33),
+            back: c(0x0E, 0x15, 0x13),
+            side: c(0x09, 0x0F, 0x0E),
+            card: c(0x1A, 0x21, 0x20),
+            line: c(0x3F, 0x49, 0x47),
+            text: c(0xDD, 0xE4, 0xE1),
+            dim: c(0xBE, 0xC9, 0xC6),
+            accent: c(0x82, 0xD5, 0xC8),
+            soft: c(0x00, 0x50, 0x48),
             green: c(0x4A, 0xDE, 0x80),
             amber: c(0xFB, 0xBF, 0x24),
-            red: c(0xF8, 0x71, 0x71),
+            red: c(0xFF, 0xB4, 0xAB),
             blue: c(0x60, 0xA5, 0xFA),
         }
     } else {
         Pal {
-            back: c(0xF6, 0xF8, 0xFC),
-            side: c(0xE9, 0xF1, 0xF2),
+            back: c(0xF4, 0xFB, 0xF8),
+            side: c(0xE9, 0xEF, 0xED),
             card: Color32::WHITE,
-            line: c(0xDD, 0xE4, 0xEF),
-            text: c(0x16, 0x1F, 0x30),
-            dim: c(0x55, 0x61, 0x76),
-            accent: c(0xBE, 0x18, 0x5D),
-            soft: c(0xFC, 0xE7, 0xF3),
+            line: c(0xDD, 0xE4, 0xE1),
+            text: c(0x16, 0x1D, 0x1C),
+            dim: c(0x3F, 0x49, 0x47),
+            accent: c(0x00, 0x6A, 0x60),
+            soft: c(0xCC, 0xE8, 0xE2),
             green: c(0x15, 0x80, 0x3D),
             amber: c(0xB4, 0x53, 0x09),
-            red: c(0xB9, 0x1C, 0x1C),
+            red: c(0xBA, 0x1A, 0x1A),
             blue: c(0x1D, 0x4E, 0xD8),
         }
     }
@@ -103,11 +104,11 @@ pub fn setup(ctx: &Context) {
             w.hovered.weak_bg_fill,
             w.active.weak_bg_fill,
         ) = (
-            c(0xE8, 0xED, 0xF6),
-            c(0xDA, 0xE3, 0xF2),
-            c(0xC9, 0xD6, 0xEC),
+            c(0xCC, 0xE8, 0xE2),
+            c(0xB9, 0xDD, 0xD5),
+            c(0xA6, 0xD1, 0xC8),
         );
-        w.open.weak_bg_fill = c(0xDA, 0xE3, 0xF2);
+        w.open.weak_bg_fill = c(0xB9, 0xDD, 0xD5);
     });
     ctx.style_mut_of(Theme::Dark, |s| {
         let c = Color32::from_rgb;
@@ -117,16 +118,16 @@ pub fn setup(ctx: &Context) {
             w.hovered.weak_bg_fill,
             w.active.weak_bg_fill,
         ) = (
-            c(0x2B, 0x35, 0x47),
-            c(0x36, 0x43, 0x59),
-            c(0x41, 0x50, 0x6A),
+            c(0x33, 0x4B, 0x47),
+            c(0x3E, 0x5A, 0x55),
+            c(0x4A, 0x69, 0x63),
         );
-        w.open.weak_bg_fill = c(0x36, 0x43, 0x59);
+        w.open.weak_bg_fill = c(0x3E, 0x5A, 0x55);
     });
     // Text boxes need an edge to be seen on a card.
     for (theme, back, edge) in [
-        (Theme::Light, [0xF6, 0xF8, 0xFC], [0xA3, 0xB0, 0xC6]),
-        (Theme::Dark, [0x12, 0x16, 0x1E], [0x55, 0x64, 0x80]),
+        (Theme::Light, [0xF4, 0xFB, 0xF8], [0x6F, 0x79, 0x77]),
+        (Theme::Dark, [0x0E, 0x15, 0x13], [0x89, 0x93, 0x90]),
     ] {
         ctx.style_mut_of(theme, |s| {
             let c = |v: [u8; 3]| Color32::from_rgb(v[0], v[1], v[2]);
@@ -136,8 +137,8 @@ pub fn setup(ctx: &Context) {
     }
     // Plain text is as dark as the names in bold.
     for (theme, ink) in [
-        (Theme::Light, [0x16, 0x1F, 0x30]),
-        (Theme::Dark, [0xEC, 0xF1, 0xFA]),
+        (Theme::Light, [0x16, 0x1D, 0x1C]),
+        (Theme::Dark, [0xDD, 0xE4, 0xE1]),
     ] {
         let [r, g, b] = ink;
         ctx.style_mut_of(theme, |s| {
@@ -166,7 +167,7 @@ pub fn setup(ctx: &Context) {
         ] {
             w.corner_radius = CornerRadius::same(8);
         }
-        v.selection.bg_fill = ROSE;
+        v.selection.bg_fill = GREEN;
         v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     });
 }
@@ -196,7 +197,7 @@ pub fn dim(ui: &mut Ui, text: impl Into<String>) {
 pub fn primary(ui: &mut Ui, text: &str) -> Response {
     ui.add(
         Button::new(RichText::new(text).color(Color32::WHITE).font(bold(14.0)))
-            .fill(ROSE)
+            .fill(GREEN)
             .corner_radius(9),
     )
 }
@@ -209,7 +210,7 @@ pub fn switch(ui: &mut Ui, on: bool, name: &str) -> Response {
     });
     let part = ui.ctx().animate_bool(resp.id, on);
     let p = pal(ui);
-    let back = p.dim.gamma_multiply(0.55).lerp_to_gamma(ROSE, part);
+    let back = p.dim.gamma_multiply(0.55).lerp_to_gamma(GREEN, part);
     ui.painter().rect_filled(r, 13.0, back);
     let x = lerp(r.left() + 13.0..=r.right() - 13.0, part);
     ui.painter()
