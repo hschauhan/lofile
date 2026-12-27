@@ -42,6 +42,7 @@ fn item(stage: Stage, incoming: bool) -> Move {
         id: 7,
         incoming,
         who: "Foo's phone".into(),
+        to: "1".into(),
         title: "a.txt".into(),
         done: 624,
         total: 1000,
@@ -189,9 +190,6 @@ fn transfers() {
     assert!(t.sees("Foo's phone: Declined"));
     t.click("Try again");
     assert_eq!(t.cmd(), Some(Cmd::Drop(7)));
-    // The files wait for a device, as if they had been chosen again.
-    assert!(t.sees("Clear"));
-    t.click("Send");
     let again = Cmd::Send("1".into(), vec!["/tmp/a.txt".into()]);
     assert_eq!(t.cmd(), Some(again));
 }

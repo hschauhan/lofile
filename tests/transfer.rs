@@ -30,21 +30,22 @@ fn side(test: &str, name: &str) -> Side {
     let free = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
     drop(free);
+    let engine = start(&at, name, port);
+    Side { engine, at, port }
+}
+
+fn start(at: &Path, name: &str, port: u16) -> Engine {
     let setup = Setup {
         settings: Settings {
             name: name.into(),
             folder: at.join("in"),
             ..Default::default()
         },
-        identity: Identity::load(&at).unwrap(),
+        identity: Identity::load(at).unwrap(),
         port,
         quiet: true,
     };
-    Side {
-        engine: Engine::start(setup, Arc::new(|| {})),
-        at,
-        port,
-    }
+    Engine::start(setup, Arc::new(|| {}))
 }
 
 impl Side {
@@ -392,4 +393,60 @@ fn the_pin_question_can_be_cancelled() {
     let id = a.asks_pin(false);
     a.engine.send(Cmd::Drop(id));
     assert_eq!(a.ended().stage, Stage::Stopped("Cancelled".into()));
+}
+
+impl Side {
+    fn close(&mut self) {
+        self.engine = Engine::pretend(View::default()).0;
+    }
+
+    fn open(&mut self, name: &str) {
+        self.engine = start(&self.at, name, self.port);
+    }
+}
+
+/// Bar is closed, so a file does not arrive, and Bar leaves the list.
+fn failed_and_gone(test: &str) -> (Side, Side, String) {
+    let (a, mut b, to) = pair(test);
+    b.close();
+    a.engine.send(Cmd::Send(to.clone(), vec![a.file()]));
+    assert!(matches!(a.ended().stage, Stage::Stopped(_)));
+    a.until("alone", |v| v.peers.is_empty());
+    (a, b, to)
+}
+
+#[test]
+fn a_device_that_returns_is_listed_when_it_says_hello() {
+    let (a, mut b, _) = failed_and_gone("hello");
+    b.open("Bar");
+    // Only Bar knocks. Foo does not look.
+    b.meet(&a);
+    a.until("listed again", |v| v.peers.len() == 1);
+}
+
+#[test]
+fn a_device_that_returns_is_found_by_the_check() {
+    let (a, mut b, _) = failed_and_gone("return");
+    b.open("Bar");
+    b.until("ready", |v| v.problem.is_none());
+    let end = Instant::now() + Duration::from_secs(10);
+    while a.engine.view().peers.is_empty() {
+        assert!(Instant::now() < end, "never found again");
+        a.engine.send(Cmd::Check);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn trying_again_works_after_the_device_returned() {
+    let (a, mut b, to) = failed_and_gone("again");
+    b.open("Bar");
+    b.until("ready", |v| v.problem.is_none());
+    std::thread::sleep(Duration::from_millis(500));
+    a.engine.send(Cmd::Send(to, vec![a.file()]));
+    b.answer(true);
+    assert_eq!(b.ended().stage, Stage::Done);
+    assert_eq!(a.ended().stage, Stage::Done);
+    // That it answered is noticed too.
+    a.until("listed again", |v| v.peers.len() == 1);
 }

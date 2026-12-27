@@ -94,6 +94,8 @@ pub struct Move {
     pub incoming: bool,
     /// The name of the other device.
     pub who: String,
+    /// The device that files are sent to.
+    pub to: String,
     pub title: String,
     pub done: u64,
     pub total: u64,
@@ -455,20 +457,28 @@ impl Loop {
         });
     }
 
-    /// The engine never forgets a device, so look whether they answer.
+    /// The engine never forgets a device, so look which ones answer: some have
+    /// left, and some are back.
     fn check(&self) {
         let Some(n) = &self.net else {
             return;
         };
-        for p in n.discovery.devices().into_iter().filter(reachable) {
+        for p in n.discovery.devices() {
+            let shown = reachable(&p);
             let d = n.discovery.clone();
             tokio::spawn(async move {
                 let Some(c) = p.get_best_channel().cloned() else {
                     return;
                 };
                 let DeviceChannel::Http(h) = &c;
-                let there = d.discover(&h.host, h.port, h.protocol).await;
-                if there.is_err_and(|e| e.is_unreachable()) {
+                // A phone that saves power may miss the first one.
+                for _ in 0..if shown { 2 } else { 1 } {
+                    let there = d.discover(&h.host, h.port, h.protocol).await;
+                    if !there.is_err_and(|e| e.is_unreachable()) {
+                        return;
+                    }
+                }
+                if shown {
                     let id = &p.device.fingerprint;
                     d.report_outbound(id, c, Err("no answer".into()));
                 }
@@ -564,6 +574,7 @@ impl Loop {
             id,
             incoming: false,
             who: files::line(&device.device.alias),
+            to: to.into(),
             title: files::title(names.iter().map(|n| n.as_str())),
             done: 0,
             total: 0,
@@ -649,7 +660,22 @@ impl Loop {
             download: i.download,
         };
         let d = n.discovery.clone();
-        tokio::spawn(async move { d.observe_inbound(device).await });
+        tokio::spawn(async move {
+            let c = device.channel.clone();
+            let id = device.fingerprint.clone();
+            d.observe_inbound(device).await;
+            // The engine does not try an address again that has failed. But
+            // this device has just been opened again.
+            let failed = d.device_by_fingerprint(&id).is_some_and(|s| {
+                s.channels
+                    .get(&c)
+                    .is_some_and(|s| matches!(s.outbound, Outbound::Failed(_)))
+            });
+            if failed {
+                let DeviceChannel::Http(h) = &c;
+                let _ = d.discover(&h.host, h.port, h.protocol).await;
+            }
+        });
     }
 
     fn served(&mut self, e: ServerEventV2) {
@@ -764,6 +790,7 @@ impl Loop {
             id,
             incoming: true,
             who: q.who,
+            to: String::new(),
             title: files::title(q.files.values().map(|f| f.file_name.as_str())),
             done: 0,
             total: sum(&q.files),

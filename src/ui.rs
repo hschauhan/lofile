@@ -16,7 +16,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 /// How often to look whether the listed devices are still there.
-const CHECK: Duration = Duration::from_secs(15);
+const CHECK: Duration = Duration::from_secs(5);
 /// A question comes up by itself, maybe right under the mouse. A click that was
 /// meant for something else must not answer it.
 const CALM: Duration = Duration::from_millis(800);
@@ -801,10 +801,8 @@ impl Gui {
             self.open_folder()
         }
         if again {
-            // The files are chosen again. The device may be another one.
-            self.chosen = None;
-            self.take(ui.ctx(), m.paths.clone());
-            self.engine.send(Cmd::Drop(m.id))
+            self.engine.send(Cmd::Drop(m.id));
+            self.engine.send(Cmd::Send(m.to.clone(), m.paths.clone()))
         }
     }
 
