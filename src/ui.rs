@@ -7,7 +7,7 @@
 use crate::art::Mood;
 use crate::engine::{Ask, Cmd, Engine, Move, Peer, Stage, View, Wake};
 use crate::files;
-use crate::store::{login, Settings};
+use crate::store::{login, Favorite, Settings};
 use crate::theme::*;
 use crate::tray::{Look, Tray, TrayEvent};
 use eframe::egui::*;
@@ -65,6 +65,28 @@ pub fn gtk(wake: Wake) -> Chooser {
     })
 }
 
+/// The page with the settings, as they are being typed.
+struct Editing {
+    name: String,
+    needs_pin: bool,
+    pin: String,
+}
+
+/// Four digits that nobody can foresee.
+fn new_pin() -> String {
+    format!("{:04}", uuid::Uuid::new_v4().as_u128() % 10_000)
+}
+
+/// Tells something while the window is hidden.
+fn notify(title: &str, text: &str) {
+    let run = std::process::Command::new("notify-send")
+        .args(["-a", "LoFile", "-i", "lofile", "--", title, text])
+        .spawn();
+    if let Ok(mut c) = run {
+        std::thread::spawn(move || c.wait());
+    }
+}
+
 /// The files that were chosen, and what they are together.
 struct Chosen {
     paths: Vec<PathBuf>,
@@ -86,8 +108,13 @@ pub struct Gui {
     settings: Settings,
     /// Where the settings are kept. None: they are not, for tests.
     pub place: Option<PathBuf>,
-    /// The page with the settings, with the name while it is being typed.
-    editing: Option<String>,
+    editing: Option<Editing>,
+    /// Asks whether this device shall be a favorite.
+    starring: Option<Favorite>,
+    /// The PIN for another device, while it is being typed.
+    typed_pin: String,
+    /// The transfers from favorites whose end is still to be told.
+    untold: Vec<u64>,
     /// Something went wrong here, not in the engine.
     oops: Option<String>,
     /// The newest question for which the window was opened.
@@ -131,6 +158,7 @@ fn percent(m: &Move) -> u64 {
 fn state(m: &Move) -> String {
     match &m.stage {
         Stage::Waiting => format!("waiting for {}", m.who),
+        Stage::Pin(_) => format!("{} asks for a PIN", m.who),
         Stage::Moving => format!("{} %", percent(m)),
         Stage::Done if m.incoming => format!("Received from {}", m.who),
         Stage::Done => format!("Sent to {}", m.who),
@@ -157,6 +185,8 @@ fn sign(ui: &mut Ui, s: Sign, name: &str) -> Response {
 #[derive(Clone, Copy)]
 enum Sign {
     Cross,
+    /// Filled for a favorite.
+    Star(bool),
     Gear,
     Again,
     Phone,
@@ -173,6 +203,26 @@ impl Sign {
                 for d in [vec2(5.0, 5.0), vec2(5.0, -5.0)] {
                     paint.line_segment([c - d, c + d], pen);
                 }
+            }
+            Sign::Star(full) => {
+                let at = |i: usize| {
+                    let far = if i.is_multiple_of(2) { 9.0 } else { 4.0 };
+                    let a = turn * (i as f32 / 10.0 - 0.25);
+                    c + far * Vec2::angled(a)
+                };
+                let edge: Vec<Pos2> = (0..10).map(at).collect();
+                if full {
+                    // It has inner corners, so it is made of triangles.
+                    let mut m = Mesh::default();
+                    m.colored_vertex(c, ink);
+                    for (i, p) in edge.iter().enumerate() {
+                        m.colored_vertex(*p, ink);
+                        let next = (i as u32 + 1) % 10;
+                        m.add_triangle(0, i as u32 + 1, next + 1);
+                    }
+                    paint.add(m);
+                }
+                paint.add(Shape::closed_line(edge, Stroke::new(1.4, ink)));
             }
             Sign::Gear => {
                 paint.circle_stroke(c, 5.5, pen);
@@ -230,6 +280,19 @@ fn row(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// A question in the middle of the window.
+fn middle(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() / 2.0 - 110.0).max(0.0));
+        add(ui)
+    });
+}
+
+fn dim_label(ui: &mut Ui, text: &str) -> Response {
+    let ink = pal(ui).dim;
+    ui.label(RichText::new(text).color(ink).size(13.0))
+}
+
 /// Two buttons, centred together.
 fn two(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     ui.columns(2, |c| {
@@ -258,6 +321,9 @@ impl Gui {
             settings,
             place: None,
             editing: None,
+            starring: None,
+            typed_pin: String::new(),
+            untold: vec![],
             oops: None,
             raised: 0,
             asking: None,
@@ -370,8 +436,16 @@ impl Gui {
         self.gather(&ctx);
         let v = self.engine.view();
         let back = pal(ui).back;
+        // The edge of a text box in use has the colour of the selection.
+        let (soft, accent) = (pal(ui).soft, pal(ui).accent);
+        let s = &mut ui.visuals_mut().selection;
+        (s.bg_fill, s.stroke) = (soft, Stroke::new(1.5, accent));
         // The list has its scroll bar in the margin.
-        let list = v.asks.is_empty() && self.editing.is_none();
+        let pin = v.moves.iter().find(|m| matches!(m.stage, Stage::Pin(_)));
+        let list = v.asks.is_empty()
+            && pin.is_none()
+            && self.starring.is_none()
+            && self.editing.is_none();
         let margin = Margin {
             right: if list { 4 } else { 18 },
             ..Margin::same(18)
@@ -380,6 +454,12 @@ impl Gui {
             ui.set_min_size(ui.available_size());
             if let Some(a) = v.asks.first() {
                 return self.question(ui, a);
+            }
+            if let Some(m) = pin {
+                return self.enter_pin(ui, m);
+            }
+            if self.starring.is_some() {
+                return self.star(ui);
             }
             if self.editing.is_some() {
                 return self.options(ui);
@@ -416,7 +496,12 @@ impl Gui {
             |ui| open = sign(ui, Sign::Gear, "Settings").clicked(),
         );
         if open {
-            self.editing = Some(self.settings.name.clone())
+            let pin = self.settings.pin.clone();
+            self.editing = Some(Editing {
+                name: self.settings.name.clone(),
+                needs_pin: pin.is_some(),
+                pin: pin.unwrap_or_else(new_pin),
+            })
         }
     }
 
@@ -512,14 +597,34 @@ impl Gui {
                 },
             );
         }
-        let mut to = None;
-        for Peer { id, name, phone } in &v.peers {
+        let (mut to, mut star) = (None, None);
+        for Peer {
+            id,
+            name,
+            phone,
+            proven,
+        } in &v.peers
+        {
+            let full = self.settings.is_favorite(id);
             card(ui, |ui| {
                 let left = |ui: &mut Ui| {
                     let (r, _) = ui
                         .allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
                     let s = if *phone { Sign::Phone } else { Sign::Computer };
                     s.draw(ui, r.center(), pal(ui).accent);
+                    // Without a certificate, anybody could take its place.
+                    if *proven || full {
+                        let text = match full {
+                            true => "Remove from favorites",
+                            false => "Make it a favorite",
+                        };
+                        if sign(ui, Sign::Star(full), text).clicked() {
+                            star = Some(Favorite {
+                                id: id.clone(),
+                                name: name.clone(),
+                            })
+                        }
+                    }
                     short(ui, RichText::new(name).size(15.0))
                 };
                 row(ui, left, |ui| {
@@ -529,8 +634,93 @@ impl Gui {
                 })
             });
         }
+        if let Some(f) = star {
+            match self.settings.is_favorite(&f.id) {
+                true => self.unstar(&f.id),
+                false => self.starring = Some(f),
+            }
+        }
         if let Some(to) = to {
             self.send_to(&to)
+        }
+    }
+
+    fn unstar(&mut self, id: &str) {
+        let mut s = self.settings.clone();
+        s.favorites.retain(|f| f.id != id);
+        self.change(s)
+    }
+
+    /// From now on nobody is asked, so that is said first.
+    fn star(&mut self, ui: &mut Ui) {
+        let Some(f) = self.starring.take() else {
+            return;
+        };
+        let (mut no, mut yes) = (false, false);
+        middle(ui, |ui| {
+            let big = format!("Make {} a favorite?", f.name);
+            ui.add(Label::new(RichText::new(big).font(bold(20.0))).wrap());
+            dim(ui, "Its files will be saved without asking.");
+            ui.add_space(18.0);
+            two(
+                ui,
+                |ui| no = ui.button("Cancel").clicked(),
+                |ui| yes = primary(ui, "Yes").clicked(),
+            );
+        });
+        if yes {
+            let mut s = self.settings.clone();
+            s.favorites.push(f);
+            self.change(s)
+        } else if !no {
+            self.starring = Some(f)
+        }
+    }
+
+    /// The other device wants a PIN before it takes the files.
+    fn enter_pin(&mut self, ui: &mut Ui, m: &Move) {
+        let (mut no, mut yes) = (false, false);
+        middle(ui, |ui| {
+            let big = format!("{} asks for a PIN", m.who);
+            let l =
+                ui.add(Label::new(RichText::new(big).font(bold(20.0))).wrap());
+            if m.stage == Stage::Pin(true) {
+                let red = pal(ui).red;
+                ui.label(
+                    RichText::new("That was not the right one").color(red),
+                );
+            }
+            ui.add_space(8.0);
+            let field = ui
+                .add(
+                    TextEdit::singleline(&mut self.typed_pin)
+                        .password(true)
+                        .align(Align2::CENTER_CENTER)
+                        .desired_width(140.0),
+                )
+                .labelled_by(l.id);
+            yes = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if !yes && ui.memory(|m| m.focused().is_none()) {
+                field.request_focus()
+            }
+            ui.add_space(12.0);
+            two(
+                ui,
+                |ui| no = ui.button("Cancel").clicked(),
+                |ui| yes |= primary(ui, "Send").clicked(),
+            );
+        });
+        if no {
+            self.typed_pin.clear();
+            self.engine.send(Cmd::Drop(m.id))
+        } else if yes && !self.typed_pin.is_empty() {
+            let pin = std::mem::take(&mut self.typed_pin);
+            self.engine.send(Cmd::Pin(m.id, pin));
+            // Not once more, before the engine has passed it on.
+            let mut v = self.engine.view.lock().unwrap();
+            if let Some(m) = v.moves.iter_mut().find(|n| n.id == m.id) {
+                m.stage = Stage::Waiting
+            }
         }
     }
 
@@ -622,8 +812,7 @@ impl Gui {
         let folder = self.settings.folder.file_name();
         let folder = folder.unwrap_or_default().to_string_lossy();
         let mut answer = None;
-        ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() / 2.0 - 110.0).max(0.0));
+        middle(ui, |ui| {
             let big = RichText::new(format!("{} wants to send", a.from));
             ui.add(Label::new(big.size(17.0)).wrap());
             let what = RichText::new(&a.title).font(bold(22.0));
@@ -656,7 +845,7 @@ impl Gui {
     }
 
     fn options(&mut self, ui: &mut Ui) {
-        let Some(mut name) = self.editing.take() else {
+        let Some(mut e) = self.editing.take() else {
             return;
         };
         let (mut done, mut folder) = (false, false);
@@ -665,7 +854,7 @@ impl Gui {
         card(ui, |ui| {
             let l = ui.label("Name that others see");
             ui.add(
-                TextEdit::singleline(&mut name)
+                TextEdit::singleline(&mut e.name)
                     .char_limit(40)
                     .desired_width(f32::INFINITY),
             )
@@ -679,6 +868,17 @@ impl Gui {
                 |ui| folder = ui.button("Change").clicked(),
             );
             ui.add_space(8.0);
+            ui.checkbox(&mut e.needs_pin, "Others need a PIN to send to me");
+            if e.needs_pin {
+                let l = dim_label(ui, "PIN");
+                ui.add(
+                    TextEdit::singleline(&mut e.pin)
+                        .char_limit(20)
+                        .desired_width(140.0),
+                )
+                .labelled_by(l.id);
+            }
+            ui.add_space(8.0);
             let mut on = login::is_on();
             if ui.checkbox(&mut on, "Start in the tray at login").changed() {
                 if let Err(e) = login::set(on) {
@@ -686,6 +886,28 @@ impl Gui {
                 }
             }
         });
+        let mut less = None;
+        if !self.settings.favorites.is_empty() {
+            ui.add_space(8.0);
+            card(ui, |ui| {
+                ui.label("Favorites, saved without asking");
+                for f in &self.settings.favorites {
+                    row(
+                        ui,
+                        |ui| short(ui, RichText::new(&f.name)),
+                        |ui| {
+                            let text = format!("Remove {}", f.name);
+                            if sign(ui, Sign::Cross, &text).clicked() {
+                                less = Some(f.id.clone())
+                            }
+                        },
+                    );
+                }
+            });
+        }
+        if let Some(id) = less {
+            self.unstar(&id)
+        }
         ui.add_space(8.0);
         done |= primary(ui, "Done").clicked();
         done |= ui.input(|i| i.key_pressed(Key::Escape));
@@ -693,15 +915,32 @@ impl Gui {
             self.choose(Choose::Folder(self.settings.folder.clone()))
         }
         if !done {
-            self.editing = Some(name);
+            self.editing = Some(e);
             return;
         }
-        let name = files::line(name.trim());
+        let mut s = self.settings.clone();
+        let name = files::line(e.name.trim());
         if !name.is_empty() {
-            self.change(Settings {
-                name,
-                ..self.settings.clone()
-            })
+            s.name = name
+        }
+        let pin = files::line(e.pin.trim());
+        s.pin = (e.needs_pin && !pin.is_empty()).then_some(pin);
+        self.change(s)
+    }
+
+    /// Tells about files from favorites, which came without a question.
+    fn tell(&mut self, v: &View) {
+        for m in v.moves.iter().filter(|m| m.unasked) {
+            let old = self.untold.contains(&m.id);
+            if m.running() && !old {
+                self.untold.push(m.id)
+            } else if !m.running() && old {
+                self.untold.retain(|id| *id != m.id);
+                match m.stage {
+                    Stage::Done => notify(&m.title, &state(m)),
+                    _ => notify("Files did not arrive", &state(m)),
+                }
+            }
         }
     }
 
@@ -742,6 +981,7 @@ impl eframe::App for Gui {
                 }
             }
         }
+        self.tell(&v);
         // A question brings the window up, once.
         let newest = v.asks.iter().map(|a| a.id).max().unwrap_or(0);
         if newest > self.raised {
@@ -779,6 +1019,26 @@ impl eframe::App for Gui {
 
 #[cfg(debug_assertions)]
 impl Gui {
+    /// Opens a page, for pictures.
+    pub fn open(&mut self, page: &str) {
+        match page {
+            "settings" => {
+                self.editing = Some(Editing {
+                    name: self.settings.name.clone(),
+                    needs_pin: true,
+                    pin: "4821".into(),
+                })
+            }
+            "star" => {
+                self.starring = Some(Favorite {
+                    id: "2".into(),
+                    name: "John's laptop".into(),
+                })
+            }
+            _ => {}
+        }
+    }
+
     /// Saves a picture of this window only, for checking the look.
     fn take_shot(&mut self, ctx: &Context) {
         let Some((path, left)) = &mut self.shot else {

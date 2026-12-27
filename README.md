@@ -10,13 +10,17 @@ straight from one device to the other, encrypted.
 - Drop files or folders on the window, then press Send beside a device.
 - When somebody sends you something, LoFile asks first. Nothing is saved before
   you accept, and existing files are never replaced.
+- The star beside a device makes it a favorite: its files are saved without
+  asking. It is known by its certificate, so no other device can take its
+  place.
+- In Settings you can make others enter a PIN. Favorites need it too.
 - Closing the window leaves LoFile in the tray, so that it can still receive.
 
 "Lo" is Hindi for "here, take it".
 
 ## Install
 
-    pkg install rust gtk3 dbus
+    pkg install rust gtk3 dbus libnotify
     cargo build --release
     doas ./install.sh
 
@@ -24,8 +28,7 @@ If you use a firewall, let in port 53317, both TCP and UDP.
 
 ## What it does not do yet
 
-Sending to a device that asks for a PIN, sending text messages, links for a
-browser, and accepting without a question.
+Sending text messages, and links for a browser.
 
 ## LocalSend
 

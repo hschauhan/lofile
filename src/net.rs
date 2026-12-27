@@ -77,6 +77,7 @@ impl Net {
     /// `quiet`: finds nobody by itself, for tests.
     pub async fn start(
         me: &Me,
+        pin: Option<String>,
         quiet: bool,
         server_events: mpsc::Sender<ServerEventV2>,
         found: mpsc::Sender<DiscoveryEvent>,
@@ -97,7 +98,7 @@ impl Net {
             },
             None,
             Some(ServerConfigV2 {
-                pin: None,
+                pin,
                 verify_checksums: true,
                 event_tx: server_events,
             }),

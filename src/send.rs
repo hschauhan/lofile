@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{Receiver, Sender};
 use tokio_util::sync::CancellationToken;
 
 /// What happens on the way.
@@ -24,6 +24,8 @@ use tokio_util::sync::CancellationToken;
 pub enum Step {
     /// These files are about to go.
     Offered { title: String, total: u64 },
+    /// The other side asks for a PIN. True: the last one was wrong.
+    Pin(bool),
     /// The other side said yes, to this many bytes.
     Accepted { session: String, total: u64 },
     /// All files have arrived, or this is why not.
@@ -42,6 +44,8 @@ pub struct Job {
     pub cancel: CancellationToken,
     pub discovery: Arc<DiscoveryHandle>,
     pub steps: Sender<(u64, Step)>,
+    /// The PINs that the user enters.
+    pub pins: Receiver<String>,
 }
 
 fn offer(i: &Item) -> FileDto {
@@ -62,10 +66,9 @@ fn offer(i: &Item) -> FileDto {
 /// Why the other side did not take the files.
 fn refusal(status: u16) -> String {
     match status {
-        401 => "It asks for a PIN, which LoFile cannot send yet".into(),
         403 => "Declined".into(),
         409 => "It is busy with another transfer".into(),
-        429 => "It asks to wait a little".into(),
+        429 => "Blocked after too many wrong PINs".into(),
         n => format!("It answered with error {n}"),
     }
 }
@@ -93,7 +96,7 @@ fn body(path: PathBuf, before: u64, done: Arc<AtomicU64>) -> Body {
 }
 
 impl Job {
-    pub async fn run(self) {
+    pub async fn run(mut self) {
         let end = self.send().await;
         self.tell(Step::Ended(end)).await
     }
@@ -102,7 +105,7 @@ impl Job {
         let _ = self.steps.send((self.id, s)).await;
     }
 
-    async fn send(&self) -> Result<(), String> {
+    async fn send(&mut self) -> Result<(), String> {
         let paths = self.paths.clone();
         let look = tokio::task::spawn_blocking(move || files::collect(&paths));
         let (items, bad) = look.await.map_err(|e| e.to_string())?;
@@ -136,17 +139,35 @@ impl Job {
                 .map(|(o, _)| (o.id.clone(), o.clone()))
                 .collect::<HashMap<_, _>>(),
         };
-        let answer = client
-            .prepare_upload(
-                http.protocol,
-                &http.host,
-                http.port,
-                None,
-                request,
-                None,
-                self.cancel.clone(),
-            )
-            .await;
+        let mut pin: Option<String> = None;
+        let answer = loop {
+            let answer = client
+                .prepare_upload(
+                    http.protocol,
+                    &http.host,
+                    http.port,
+                    None,
+                    request.clone(),
+                    pin.as_deref(),
+                    self.cancel.clone(),
+                )
+                .await;
+            let asks = matches!(
+                &answer,
+                Err(ClientError::StatusCode(e)) if e.status == 401
+            );
+            if !asks {
+                break answer;
+            }
+            self.tell(Step::Pin(pin.is_some())).await;
+            tokio::select! {
+                entered = self.pins.recv() => pin = entered,
+                _ = self.cancel.cancelled() => return Err("Cancelled".into()),
+            }
+            if pin.is_none() {
+                return Err("Cancelled".into());
+            }
+        };
         // Whether this address works, for the list of devices.
         let lost = matches!(&answer, Err(e) if e.is_unreachable());
         if lost {

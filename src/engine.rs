@@ -47,6 +47,8 @@ pub enum Cmd {
     /// Look at one address.
     Knock(String, u16),
     Send(String, Vec<PathBuf>),
+    /// The PIN for a transfer that waits for it.
+    Pin(u64, String),
     /// The answer to a question, by its number.
     Answer(u64, bool),
     /// Cancels a transfer, or takes an ended one off the list.
@@ -61,6 +63,8 @@ pub struct Peer {
     pub id: String,
     pub name: String,
     pub phone: bool,
+    /// It has shown its certificate, so it can be known again.
+    pub proven: bool,
 }
 
 /// Somebody wants to send something.
@@ -76,6 +80,8 @@ pub struct Ask {
 pub enum Stage {
     /// Waits for the other side to accept.
     Waiting,
+    /// The other side asks for a PIN. True: the last one was wrong.
+    Pin(bool),
     Moving,
     Done,
     Stopped(String),
@@ -94,11 +100,13 @@ pub struct Move {
     pub stage: Stage,
     /// What was sent, to try it again.
     pub paths: Vec<PathBuf>,
+    /// It came from a favorite, so nobody was asked.
+    pub unasked: bool,
 }
 
 impl Move {
     pub fn running(&self) -> bool {
-        matches!(self.stage, Stage::Waiting | Stage::Moving)
+        !matches!(self.stage, Stage::Done | Stage::Stopped(_))
     }
 }
 
@@ -221,6 +229,7 @@ struct Outgoing {
     session: Option<String>,
     host: String,
     done: Arc<AtomicU64>,
+    pins: mpsc::Sender<String>,
     cancel: CancellationToken,
     /// The other side has cancelled, not the user.
     by_peer: bool,
@@ -249,7 +258,7 @@ struct Loop {
     addresses: Vec<Ipv4Addr>,
     /// When to look at the network again.
     look: Instant,
-    /// The name has changed: start again when nothing is going on.
+    /// The name or the PIN has changed: start again when nothing is going on.
     stale: bool,
     next: u64,
     searches: usize,
@@ -396,7 +405,8 @@ impl Loop {
         }
         self.me.name = self.settings.name.clone();
         let (server, found) = (self.server.0.clone(), self.found.0.clone());
-        match Net::start(&self.me, self.quiet, server, found).await {
+        let pin = self.settings.pin.clone();
+        match Net::start(&self.me, pin, self.quiet, server, found).await {
             Ok(n) => {
                 self.net = Some(n);
                 self.view.problem = None;
@@ -480,10 +490,17 @@ impl Loop {
                 }
             }
             Cmd::Send(to, paths) => self.send(&to, paths),
-            Cmd::Answer(id, yes) => self.answer(id, yes),
+            Cmd::Pin(id, pin) => {
+                if let Some(o) = self.outgoing.get(&id) {
+                    let _ = o.pins.try_send(pin);
+                    self.stage(id, Stage::Waiting)
+                }
+            }
+            Cmd::Answer(id, yes) => self.answer(id, yes, false),
             Cmd::Drop(id) => self.drop_move(id),
             Cmd::Change(s) => {
-                if s.name != self.settings.name {
+                let old = &self.settings;
+                if s.name != old.name || s.pin != old.pin {
                     self.stale = true;
                     self.look = Instant::now();
                 }
@@ -525,6 +542,7 @@ impl Loop {
         let discovery = n.discovery.clone();
         let id = self.number();
         let (done, cancel) = (Arc::default(), CancellationToken::new());
+        let (pin, pins) = mpsc::channel(1);
         let host = device.get_best_channel().and_then(|c| c.http());
         self.outgoing.insert(
             id,
@@ -532,6 +550,7 @@ impl Loop {
                 session: None,
                 host: host.map(|h| h.host.clone()).unwrap_or_default(),
                 done: Arc::clone(&done),
+                pins: pin,
                 cancel: cancel.clone(),
                 by_peer: false,
             },
@@ -550,6 +569,7 @@ impl Loop {
             total: 0,
             stage: Stage::Waiting,
             paths: paths.clone(),
+            unasked: false,
         });
         let job = Job {
             id,
@@ -560,6 +580,7 @@ impl Loop {
             cancel,
             discovery,
             steps: self.steps.0.clone(),
+            pins,
         };
         tokio::spawn(job.run());
     }
@@ -570,6 +591,11 @@ impl Loop {
             Step::Offered { title, total } => {
                 if let Some(m) = m {
                     (m.title, m.total) = (title, total)
+                }
+            }
+            Step::Pin(wrong) => {
+                if let Some(m) = m {
+                    m.stage = Stage::Pin(wrong)
                 }
             }
             Step::Accepted { session, total } => {
@@ -647,6 +673,10 @@ impl Loop {
                 if sender_fingerprint.is_some() {
                     self.seen(host.clone(), &info)
                 }
+                // The name can be anybody's, the certificate cannot.
+                let favorite = sender_fingerprint
+                    .as_ref()
+                    .is_some_and(|f| self.settings.is_favorite(f));
                 let id = self.number();
                 let names = files.values().map(|f| f.file_name.as_str());
                 self.view.asks.push(Ask {
@@ -670,6 +700,9 @@ impl Loop {
                     answer: decision_tx,
                 };
                 self.questions.insert(id, q);
+                if favorite {
+                    self.answer(id, true, true)
+                }
             }
             ServerEventV2::PrepareUploadAborted { session_id } => {
                 let gone = |q: &Question| q.session == session_id;
@@ -713,7 +746,7 @@ impl Loop {
         all.find(|(_, i)| i.session == session).map(|(id, _)| *id)
     }
 
-    fn answer(&mut self, id: u64, yes: bool) {
+    fn answer(&mut self, id: u64, yes: bool, unasked: bool) {
         self.view.asks.retain(|a| a.id != id);
         let Some(q) = self.questions.remove(&id) else {
             return;
@@ -736,6 +769,7 @@ impl Loop {
             total: sum(&q.files),
             stage: Stage::Moving,
             paths: vec![],
+            unasked,
         });
         self.incoming.insert(
             id,
@@ -879,6 +913,7 @@ impl Loop {
                 id: d.device.fingerprint.clone(),
                 name: files::line(&d.device.alias),
                 phone: d.device.device_type == Some(DeviceType::Mobile),
+                proven: d.verified,
             })
             .collect();
         let mut shown = self.shared.lock().unwrap();

@@ -10,13 +10,25 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-/// The settings of the user.
+/// A device whose files are saved without asking.
 #[derive(Clone, Debug, PartialEq)]
+pub struct Favorite {
+    /// The fingerprint of its certificate.
+    pub id: String,
+    /// Its name when it became a favorite.
+    pub name: String,
+}
+
+/// The settings of the user.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     /// The name that other devices show.
     pub name: String,
     /// Where received files go.
     pub folder: PathBuf,
+    /// What others have to enter before they can send.
+    pub pin: Option<String>,
+    pub favorites: Vec<Favorite>,
 }
 
 /// The certificate and its key, both as PEM.
@@ -80,7 +92,17 @@ impl Settings {
                 .find(|(k, v)| *k == key && !v.is_empty())
                 .map(|(_, v)| v.to_string())
         };
+        let favorites = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("favorite=")?.split_once(' '))
+            .map(|(id, name)| Favorite {
+                id: id.into(),
+                name: name.into(),
+            })
+            .collect();
         Settings {
+            pin: get("pin"),
+            favorites,
             name: get("name").unwrap_or_else(hostname),
             folder: get("folder").map(PathBuf::from).unwrap_or_else(|| {
                 let dirs = config().join("user-dirs.dirs");
@@ -90,13 +112,30 @@ impl Settings {
         }
     }
 
+    pub fn is_favorite(&self, id: &str) -> bool {
+        self.favorites.iter().any(|f| f.id.eq_ignore_ascii_case(id))
+    }
+
     pub fn save(&self, at: &Path) -> Result<()> {
         std::fs::create_dir_all(at)?;
-        let text =
+        let mut text =
             format!("name={}\nfolder={}\n", self.name, self.folder.display());
+        if let Some(pin) = &self.pin {
+            text += &format!("pin={pin}\n")
+        }
+        for f in &self.favorites {
+            text += &format!("favorite={} {}\n", f.id, f.name)
+        }
         // First beside it: a full disk must not cost the old settings.
         let new = at.join("settings.new");
-        std::fs::write(&new, text)?;
+        let _ = std::fs::remove_file(&new);
+        // The PIN is nobody else's business.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&new)?
+            .write_all(text.as_bytes())?;
         std::fs::rename(&new, at.join("settings"))?;
         Ok(())
     }
@@ -193,7 +232,14 @@ mod tests {
         let s = Settings {
             name: "Foo = Bar".into(),
             folder: "/tmp/foo bar".into(),
+            pin: Some("48 21".into()),
+            favorites: vec![Favorite {
+                id: "AB12".into(),
+                name: "Foo's phone = 1".into(),
+            }],
         };
+        assert!(s.is_favorite("ab12") && !s.is_favorite("AB1"));
+        s.save(&at).unwrap();
         s.save(&at).unwrap();
         assert_eq!(Settings::load(&at), s);
         std::fs::remove_dir_all(at).unwrap();

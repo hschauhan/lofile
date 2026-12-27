@@ -5,7 +5,7 @@
 //! network does not hear of them.
 
 use lofile::engine::{Cmd, Engine, Move, Setup, Stage, View};
-use lofile::store::{Identity, Settings};
+use lofile::store::{Favorite, Identity, Settings};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,6 +34,7 @@ fn side(test: &str, name: &str) -> Side {
         settings: Settings {
             name: name.into(),
             folder: at.join("in"),
+            ..Default::default()
         },
         identity: Identity::load(&at).unwrap(),
         port,
@@ -248,6 +249,7 @@ fn a_new_name_is_told_to_others() {
     b.engine.send(Cmd::Change(Settings {
         name: "New Foo".into(),
         folder: b.at.join("in"),
+        ..Default::default()
     }));
     let end = Instant::now() + Duration::from_secs(20);
     while a.engine.view().peers.first().map(|p| p.name.as_str())
@@ -269,6 +271,7 @@ fn says_when_another_program_has_the_port() {
             settings: Settings {
                 name: "Bar".into(),
                 folder: at.clone(),
+                ..Default::default()
             },
             identity: Identity::load(&at).unwrap(),
             port: a.port,
@@ -284,4 +287,109 @@ fn says_when_another_program_has_the_port() {
     }
     let v = b.view().problem.or(a.engine.view().problem).unwrap();
     assert!(v.contains("Another LocalSend"), "{v}");
+}
+
+impl Side {
+    fn change(&self, name: &str, pin: Option<&str>, favorite: Option<&str>) {
+        let favorite = favorite.map(|id| Favorite {
+            id: id.into(),
+            name: "Foo".into(),
+        });
+        self.engine.send(Cmd::Change(Settings {
+            name: name.into(),
+            folder: self.at.join("in"),
+            pin: pin.map(|p| p.into()),
+            favorites: favorite.into_iter().collect(),
+        }))
+    }
+
+    fn id(&self) -> String {
+        Identity::load(&self.at).unwrap().fingerprint
+    }
+
+    fn file(&self) -> PathBuf {
+        let p = self.at.join("a.txt");
+        std::fs::write(&p, "x").unwrap();
+        p
+    }
+
+    fn asks_pin(&self, wrong: bool) -> u64 {
+        let v = self.until("asked for a PIN", |v| {
+            v.moves
+                .first()
+                .is_some_and(|m| m.stage == Stage::Pin(wrong))
+        });
+        v.moves[0].id
+    }
+}
+
+/// Waits until the server has started again with a PIN.
+fn with_pin(b: &Side) {
+    b.change("Bar", Some("48 21&?"), None);
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
+#[test]
+fn a_favorite_is_not_asked_about() {
+    let (a, b, to) = pair("favorite");
+    b.change("Bar", None, Some(&a.id().to_lowercase()));
+    a.engine.send(Cmd::Send(to, vec![a.file()]));
+    let m = b.ended();
+    assert_eq!((m.stage, m.unasked), (Stage::Done, true));
+    assert_eq!(b.received().len(), 1);
+    assert!(b.engine.view().asks.is_empty());
+}
+
+#[test]
+fn a_stranger_with_the_name_of_a_favorite_is_asked_about() {
+    let (a, b, to) = pair("stranger");
+    // Same name, "Foo", but another certificate.
+    b.change("Bar", None, Some(&b.id()));
+    a.engine.send(Cmd::Send(to, vec![a.file()]));
+    b.until("asked", |v| !v.asks.is_empty());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(b.received().is_empty());
+}
+
+#[test]
+fn the_right_pin_leads_to_the_question() {
+    let (a, b, to) = pair("pin");
+    with_pin(&b);
+    a.engine.send(Cmd::Send(to, vec![a.file()]));
+    let id = a.asks_pin(false);
+    assert!(b.engine.view().asks.is_empty());
+    a.engine.send(Cmd::Pin(id, "1234".into()));
+    a.asks_pin(true);
+    assert!(b.engine.view().asks.is_empty());
+    a.engine.send(Cmd::Pin(id, "48 21&?".into()));
+    b.answer(true);
+    assert_eq!(a.ended().stage, Stage::Done);
+    assert_eq!(b.ended().stage, Stage::Done);
+}
+
+#[test]
+fn three_wrong_pins_are_enough() {
+    let (a, b, to) = pair("wrong-pins");
+    with_pin(&b);
+    a.engine.send(Cmd::Send(to, vec![a.file()]));
+    let id = a.asks_pin(false);
+    for _ in 0..3 {
+        a.engine.send(Cmd::Pin(id, "0".into()));
+        std::thread::sleep(Duration::from_millis(100));
+        a.asks_pin(true);
+    }
+    a.engine.send(Cmd::Pin(id, "48 21&?".into()));
+    let why = "Blocked after too many wrong PINs";
+    assert_eq!(a.ended().stage, Stage::Stopped(why.into()));
+    assert!(b.engine.view().asks.is_empty() && b.received().is_empty());
+}
+
+#[test]
+fn the_pin_question_can_be_cancelled() {
+    let (a, b, to) = pair("pin-cancel");
+    with_pin(&b);
+    a.engine.send(Cmd::Send(to, vec![a.file()]));
+    let id = a.asks_pin(false);
+    a.engine.send(Cmd::Drop(id));
+    assert_eq!(a.ended().stage, Stage::Stopped("Cancelled".into()));
 }

@@ -8,7 +8,7 @@ use crate::engine::{Ask, Cmd, Engine, Move, Peer, Stage, View};
 use crate::store::Settings;
 use crate::theme;
 use crate::ui::{look, Choose, Gui, Pick};
-use eframe::egui::Vec2;
+use eframe::egui::{accesskit::Role, Vec2};
 use egui_kittest::{kittest::Queryable, Harness};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -29,6 +29,7 @@ fn peers() -> View {
         id: id.into(),
         name: name.into(),
         phone,
+        proven: true,
     };
     View {
         peers: vec![peer("1", "Foo's phone", true)],
@@ -46,6 +47,7 @@ fn item(stage: Stage, incoming: bool) -> Move {
         total: 1000,
         stage,
         paths: vec!["/tmp/a.txt".into()],
+        unasked: false,
     }
 }
 
@@ -57,6 +59,7 @@ fn window(v: View, brings: Vec<PathBuf>) -> Try {
     let settings = Settings {
         name: "John".into(),
         folder: "/home/john/Downloads".into(),
+        ..Default::default()
     };
     let chooser = Box::new(move |c: Choose, back| {
         log.borrow_mut().push(c.clone());
@@ -202,6 +205,7 @@ fn settings() {
     let mut now = Settings {
         name: "John".into(),
         folder: "/tmp/new".into(),
+        ..Default::default()
     };
     assert_eq!(t.cmd(), Some(Cmd::Change(now.clone())));
     let field = t.h.get_by_label("Name that others see");
@@ -233,4 +237,86 @@ fn the_tray_tells() {
     assert_eq!(look(&v).text, "a.txt, 62 %");
     v.problem = Some("Foo".into());
     assert_eq!(look(&v).mood, Mood::Trouble);
+}
+
+#[test]
+fn a_favorite_is_confirmed_first() {
+    let mut t = window(peers(), vec![]);
+    t.click("Make it a favorite");
+    assert!(t.sees("Its files will be saved without asking."));
+    t.click("Cancel");
+    assert_eq!(t.cmd(), None);
+    t.click("Make it a favorite");
+    t.click("Yes");
+    let Some(Cmd::Change(s)) = t.cmd() else {
+        panic!("nothing was changed")
+    };
+    assert!(s.is_favorite("1"));
+    t.click("Remove from favorites");
+    let Some(Cmd::Change(s)) = t.cmd() else {
+        panic!("nothing was changed")
+    };
+    assert!(s.favorites.is_empty());
+}
+
+#[test]
+fn only_a_proven_device_can_be_a_favorite() {
+    let mut v = peers();
+    v.peers[0].proven = false;
+    let t = window(v, vec![]);
+    assert!(t.sees("Send") && !t.sees("Make it a favorite"));
+}
+
+#[test]
+fn an_absent_favorite_can_be_removed() {
+    let mut t = window(peers(), vec![]);
+    t.click("Make it a favorite");
+    t.click("Yes");
+    t.cmd();
+    t.click("Settings");
+    t.click("Remove Foo's phone");
+    assert!(matches!(
+        t.cmd(),
+        Some(Cmd::Change(s)) if s.favorites.is_empty()
+    ));
+}
+
+#[test]
+fn the_pin_can_be_switched_on_and_off() {
+    let mut t = window(peers(), vec![]);
+    t.click("Settings");
+    t.click("Others need a PIN to send to me");
+    t.click("Done");
+    let Some(Cmd::Change(s)) = t.cmd() else {
+        panic!("nothing was changed")
+    };
+    assert_eq!(s.pin.unwrap().len(), 4);
+    t.click("Settings");
+    t.click("Others need a PIN to send to me");
+    t.click("Done");
+    assert!(matches!(t.cmd(), Some(Cmd::Change(s)) if s.pin.is_none()));
+}
+
+#[test]
+fn enters_a_pin_for_the_other_device() {
+    let with = |wrong| View {
+        moves: vec![item(Stage::Pin(wrong), false)],
+        ..peers()
+    };
+    let title = "Foo's phone asks for a PIN";
+    let mut t = window(with(false), vec![]);
+    assert!(t.sees(title) && !t.sees("That was not the right one"));
+    // Nothing was entered yet.
+    t.click("Send");
+    assert_eq!(t.cmd(), None);
+    t.h.get_by_role(Role::PasswordInput).type_text("4821");
+    t.h.run_steps(2);
+    t.click("Send");
+    assert_eq!(t.cmd(), Some(Cmd::Pin(7, "4821".into())));
+    assert!(!t.sees(title));
+
+    let mut t = window(with(true), vec![]);
+    assert!(t.sees("That was not the right one"));
+    t.click("Cancel");
+    assert_eq!(t.cmd(), Some(Cmd::Drop(7)));
 }

@@ -7,7 +7,7 @@ use eframe::egui;
 use localsend::multicast::DEFAULT_PORT;
 use lofile::art::{pixels, Mood};
 use lofile::engine::{Engine, Setup, Wake};
-use lofile::store::{self, Identity, Settings};
+use lofile::store::{self, Favorite, Identity, Settings};
 use lofile::{once, theme, tray, ui};
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
@@ -27,6 +27,7 @@ fn pretend() -> Engine {
         id: id.into(),
         name: name.into(),
         phone,
+        proven: true,
     };
     let item = |id, incoming, title: &str, stage| Move {
         id,
@@ -37,6 +38,7 @@ fn pretend() -> Engine {
         total: 100,
         stage,
         paths: vec![],
+        unasked: false,
     };
     let mut v = View {
         peers: vec![
@@ -58,6 +60,9 @@ fn pretend() -> Engine {
             title: "3 files".into(),
             bytes: 24_000_000,
         })
+    }
+    if show == "pin" {
+        v.moves.insert(0, item(5, false, "a.txt", Stage::Pin(true)))
     }
     if show == "empty" {
         v = View::default()
@@ -98,6 +103,11 @@ fn window(demo: bool, hidden: bool) -> Result<(), String> {
         true => Settings {
             name: "John's computer".into(),
             folder: "/home/john/Downloads".into(),
+            pin: Some("4821".into()),
+            favorites: vec![Favorite {
+                id: "1".into(),
+                name: "Foo's phone".into(),
+            }],
         },
         false => Settings::load(&place),
     };
@@ -167,6 +177,7 @@ fn window(demo: bool, hidden: bool) -> Result<(), String> {
             }
             #[cfg(debug_assertions)]
             {
+                gui.open(&std::env::var("LOFILE_SHOW").unwrap_or_default());
                 gui.shot =
                     std::env::var_os("LOFILE_SHOT").map(|p| (p.into(), 60));
                 if std::env::var_os("LOFILE_DARK").is_some() {
