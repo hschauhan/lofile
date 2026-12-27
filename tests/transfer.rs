@@ -1,0 +1,287 @@
+// Copyright (C) 2026 Himanshu Chauhan
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Real transfers between two engines on this computer. They are quiet: the
+//! network does not hear of them.
+
+use lofile::engine::{Cmd, Engine, Move, Setup, Stage, View};
+use lofile::store::{Identity, Settings};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+struct Side {
+    engine: Engine,
+    at: PathBuf,
+    port: u16,
+}
+
+impl Drop for Side {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.at);
+    }
+}
+
+fn side(test: &str, name: &str) -> Side {
+    let id = std::process::id();
+    let at = std::env::temp_dir().join(format!("lofile-{test}-{name}-{id}"));
+    std::fs::create_dir_all(at.join("in")).unwrap();
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let setup = Setup {
+        settings: Settings {
+            name: name.into(),
+            folder: at.join("in"),
+        },
+        identity: Identity::load(&at).unwrap(),
+        port,
+        quiet: true,
+    };
+    Side {
+        engine: Engine::start(setup, Arc::new(|| {})),
+        at,
+        port,
+    }
+}
+
+impl Side {
+    fn until(&self, what: &str, ok: impl Fn(&View) -> bool) -> View {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let v = self.engine.view();
+            if ok(&v) {
+                return v;
+            }
+            assert!(Instant::now() < end, "never {what}: {v:#?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn meet(&self, other: &Side) -> String {
+        let knock = Cmd::Knock("127.0.0.1".into(), other.port);
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.engine.send(knock.clone());
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(p) = self.engine.view().peers.first() {
+                return p.id.clone();
+            }
+            assert!(Instant::now() < end, "never met");
+        }
+    }
+
+    fn answer(&self, yes: bool) {
+        let v = self.until("asked", |v| !v.asks.is_empty());
+        self.engine.send(Cmd::Answer(v.asks[0].id, yes))
+    }
+
+    fn ended(&self) -> Move {
+        let done = |v: &View| v.moves.first().is_some_and(|m| !m.running());
+        self.until("ended", done).moves.remove(0)
+    }
+
+    fn received(&self) -> Vec<PathBuf> {
+        fn walk(at: &Path, all: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(at).unwrap() {
+                let p = e.unwrap().path();
+                match p.is_dir() {
+                    true => walk(&p, all),
+                    false => all.push(p),
+                }
+            }
+        }
+        let mut all = vec![];
+        walk(&self.at.join("in"), &mut all);
+        all.sort();
+        all
+    }
+}
+
+fn pair(test: &str) -> (Side, Side, String) {
+    let (a, b) = (side(test, "Foo"), side(test, "Bar"));
+    let to = a.meet(&b);
+    (a, b, to)
+}
+
+/// A large file that needs no room on the disk.
+fn large(s: &Side) -> PathBuf {
+    let p = s.at.join("large.bin");
+    let f = std::fs::File::create(&p).unwrap();
+    f.set_len(20_000_000_000).unwrap();
+    p
+}
+
+fn moving(v: &View) -> bool {
+    v.moves.first().is_some_and(|m| m.done > 0)
+}
+
+#[test]
+fn a_folder_arrives_unchanged() {
+    let (a, b, to) = pair("folder");
+    let dir = a.at.join("Foo Bar");
+    std::fs::create_dir_all(dir.join("deep")).unwrap();
+    let big: Vec<u8> =
+        (0..5_000_000u32).flat_map(|n| n.to_le_bytes()).collect();
+    std::fs::write(dir.join("big.bin"), &big).unwrap();
+    std::fs::write(dir.join("empty"), "").unwrap();
+    std::fs::write(dir.join("deep/नमस्ते.txt"), "hello").unwrap();
+    a.engine.send(Cmd::Send(to, vec![dir]));
+
+    let v = b.until("asked", |v| !v.asks.is_empty());
+    let ask = &v.asks[0];
+    assert_eq!((ask.from.as_str(), ask.title.as_str()), ("Foo", "3 files"));
+    assert_eq!(ask.bytes, 20_000_005);
+    // Nothing is written before the answer.
+    assert!(b.received().is_empty());
+    b.answer(true);
+
+    let (sent, got) = (a.ended(), b.ended());
+    assert_eq!((&sent.stage, &got.stage), (&Stage::Done, &Stage::Done));
+    assert_eq!((sent.done, got.done), (20_000_005, 20_000_005));
+    assert!(got.incoming && !sent.incoming);
+    let at = b.at.join("in/Foo Bar");
+    assert!(std::fs::read(at.join("big.bin")).unwrap() == big);
+    assert_eq!(std::fs::read(at.join("empty")).unwrap(), b"");
+    assert_eq!(std::fs::read(at.join("deep/नमस्ते.txt")).unwrap(), b"hello");
+    assert_eq!(b.received().len(), 3);
+}
+
+#[test]
+fn a_refused_file_does_not_arrive() {
+    let (a, b, to) = pair("refused");
+    let file = a.at.join("a.txt");
+    std::fs::write(&file, "x").unwrap();
+    a.engine.send(Cmd::Send(to.clone(), vec![file.clone()]));
+    b.answer(false);
+    assert_eq!(a.ended().stage, Stage::Stopped("Declined".into()));
+    assert!(b.received().is_empty());
+
+    // The next one works, and an existing file is not replaced.
+    std::fs::write(b.at.join("in/a.txt"), "old").unwrap();
+    a.engine.send(Cmd::Send(to, vec![file]));
+    b.answer(true);
+    assert_eq!(b.ended().stage, Stage::Done);
+    let read = |n: &str| std::fs::read(b.at.join("in").join(n)).unwrap();
+    assert_eq!(
+        (read("a.txt"), read("a (1).txt")),
+        ("old".into(), "x".into())
+    );
+}
+
+#[test]
+fn the_receiver_can_cancel() {
+    let (a, b, to) = pair("receiver");
+    a.engine.send(Cmd::Send(to, vec![large(&a)]));
+    b.answer(true);
+    let id = b.until("moving", moving).moves[0].id;
+    b.engine.send(Cmd::Drop(id));
+    assert_eq!(b.ended().stage, Stage::Stopped("Cancelled".into()));
+    assert!(matches!(a.ended().stage, Stage::Stopped(_)));
+    gone(&b);
+}
+
+#[test]
+fn the_sender_can_cancel() {
+    let (a, b, to) = pair("sender");
+    a.engine.send(Cmd::Send(to, vec![large(&a)]));
+    b.answer(true);
+    b.until("moving", moving);
+    let id = a.engine.view().moves[0].id;
+    a.engine.send(Cmd::Drop(id));
+    assert_eq!(a.ended().stage, Stage::Stopped("Cancelled".into()));
+    assert!(matches!(b.ended().stage, Stage::Stopped(_)));
+    gone(&b);
+}
+
+/// Half a file must not look like a whole one.
+fn gone(s: &Side) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !s.received().is_empty() {
+        assert!(Instant::now() < end, "left: {:?}", s.received());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_question_goes_when_the_sender_gives_up() {
+    let (a, b, to) = pair("gives-up");
+    let file = a.at.join("a.txt");
+    std::fs::write(&file, "x").unwrap();
+    a.engine.send(Cmd::Send(to, vec![file]));
+    b.until("asked", |v| !v.asks.is_empty());
+    let id = a.engine.view().moves[0].id;
+    a.engine.send(Cmd::Drop(id));
+    b.until("free of questions", |v| v.asks.is_empty());
+    assert_eq!(a.ended().stage, Stage::Stopped("Cancelled".into()));
+}
+
+#[test]
+fn a_device_that_left_disappears() {
+    let (a, b, to) = pair("left");
+    let file = a.at.join("a.txt");
+    std::fs::write(&file, "x").unwrap();
+    drop(b);
+    a.engine.send(Cmd::Send(to, vec![file]));
+    let Stage::Stopped(why) = a.ended().stage else {
+        panic!("it cannot arrive")
+    };
+    assert!(why.starts_with("Not reached"), "{why}");
+    a.until("alone", |v| v.peers.is_empty());
+}
+
+#[test]
+fn the_check_finds_out_who_left() {
+    let (a, b, _) = pair("check");
+    a.engine.send(Cmd::Check);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(a.engine.view().peers.len(), 1);
+    drop(b);
+    a.engine.send(Cmd::Check);
+    a.until("alone", |v| v.peers.is_empty());
+}
+
+#[test]
+fn a_new_name_is_told_to_others() {
+    let (a, b, _) = pair("name");
+    b.engine.send(Cmd::Change(Settings {
+        name: "New Foo".into(),
+        folder: b.at.join("in"),
+    }));
+    let end = Instant::now() + Duration::from_secs(20);
+    while a.engine.view().peers.first().map(|p| p.name.as_str())
+        != Some("New Foo")
+    {
+        assert!(Instant::now() < end);
+        a.engine.send(Cmd::Knock("127.0.0.1".into(), b.port));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn says_when_another_program_has_the_port() {
+    let a = side("port", "Foo");
+    a.until("ready", |v| v.problem.is_none());
+    let at = a.at.join("second");
+    let b = Engine::start(
+        Setup {
+            settings: Settings {
+                name: "Bar".into(),
+                folder: at.clone(),
+            },
+            identity: Identity::load(&at).unwrap(),
+            port: a.port,
+            quiet: true,
+        },
+        Arc::new(|| {}),
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    // Whichever came first has it.
+    while a.engine.view().problem.is_none() && b.view().problem.is_none() {
+        assert!(Instant::now() < end, "nobody noticed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let v = b.view().problem.or(a.engine.view().problem).unwrap();
+    assert!(v.contains("Another LocalSend"), "{v}");
+}

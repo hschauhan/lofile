@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LoFile
+GenericName=File transfer
+Comment=Send files to nearby phones and computers, works with LocalSend
+Exec=lofile
+Icon=lofile
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=localsend;airdrop;share;send;phone;files;

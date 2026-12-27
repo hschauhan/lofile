@@ -1,0 +1,38 @@
+[package]
+name = "lofile"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Sends files to nearby phones and computers, works with LocalSend"
+
+[dependencies]
+anyhow = "1"
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+ksni = { version = "0.3.9", features = ["blocking"] }
+libc = "0.2"
+mime_guess = "2"
+pem = "4"
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2"
+
+# The engine of LocalSend, as it is. Its interface may change with any commit,
+# so this names the one that LoFile was tested with.
+[dependencies.localsend]
+git = "https://github.com/localsend/localsend"
+rev = "0ec50e5829e8cdb3e8b53379b25edccbdb42f47d"
+features = ["discovery"]
+
+[dev-dependencies]
+egui_kittest = "0.38.1"
+
+# Making a key takes about ten times as long without this, in every test.
+[profile.dev.package.rsa]
+opt-level = 2
+
+[profile.dev.package.num-bigint-dig]
+opt-level = 2
