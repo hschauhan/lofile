@@ -233,15 +233,24 @@ impl Sign {
                 }
             }
             Sign::Again => {
+                // Most of a circle, clockwise, then the arrowhead in the gap.
+                let far = 7.0;
+                let (from, to) = (0.07 * turn, 0.86 * turn);
                 let at = |i: i32| {
-                    c + 7.0 * Vec2::angled(turn * (i as f32 / 40.0 - 0.05))
+                    let a = from + (to - from) * i as f32 / 40.0;
+                    c + far * Vec2::angled(a)
                 };
-                let arc: Vec<Pos2> = (0..=32).map(at).collect();
-                let tip = arc[32];
+                let arc: Vec<Pos2> = (0..=40).map(at).collect();
                 paint.add(Shape::line(arc, pen));
-                for d in [vec2(-4.0, -4.0), vec2(-4.0, 4.0)] {
-                    paint.line_segment([tip, tip + d], pen);
-                }
+                let out = Vec2::angled(to);
+                let ahead = out.rot90() * -1.0;
+                let base = c + far * out;
+                let head = vec![
+                    base + out * 4.2,
+                    base + ahead * 6.0 - out * 1.2,
+                    base - out * 4.2,
+                ];
+                paint.add(Shape::convex_polygon(head, ink, Stroke::NONE));
             }
             Sign::Phone => {
                 let r = Rect::from_center_size(c, vec2(12.0, 20.0));
