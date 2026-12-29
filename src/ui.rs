@@ -173,7 +173,11 @@ fn sign(ui: &mut Ui, s: Sign, name: &str) -> Response {
     if resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(r, 8.0, p.line);
     }
-    let ink = if resp.hovered() { p.text } else { p.dim };
+    let ink = match s {
+        Sign::Star(true) => p.star,
+        _ if resp.hovered() => p.text,
+        _ => p.dim,
+    };
     s.draw(ui, r.center(), ink);
     resp.widget_info(|| {
         WidgetInfo::labeled(Role::Button, true, name.to_string())
@@ -889,7 +893,7 @@ impl Gui {
                 |ui| folder = ui.button("Change").clicked(),
             );
             ui.add_space(8.0);
-            ui.checkbox(&mut e.needs_pin, "Others need a PIN to send to me");
+            tick(ui, &mut e.needs_pin, "Others need a PIN to send to me");
             if e.needs_pin {
                 let l = dim_label(ui, "PIN");
                 ui.add(
@@ -901,7 +905,7 @@ impl Gui {
             }
             ui.add_space(8.0);
             let mut on = login::is_on();
-            if ui.checkbox(&mut on, "Start in the tray at login").changed() {
+            if tick(ui, &mut on, "Start in the tray at login").changed() {
                 if let Err(e) = login::set(on) {
                     self.oops = Some(format!("Start at login: {e}"))
                 }

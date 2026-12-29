@@ -15,8 +15,8 @@ pub enum Mood {
     Trouble,
 }
 
-const LIGHT: [f32; 3] = [77.0, 182.0, 172.0];
-const DEEP: [f32; 3] = [0.0, 106.0, 96.0];
+const LIGHT: [f32; 3] = [167.0, 139.0, 250.0];
+const DEEP: [f32; 3] = [109.0, 40.0, 217.0];
 const GREY: [f32; 3] = [140.0, 148.0, 163.0];
 
 /// Whether a point belongs to a line with round ends.

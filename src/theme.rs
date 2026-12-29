@@ -5,9 +5,8 @@
 
 use eframe::egui::*;
 
-/// The colour of LocalSend: all others here are from the same palette, which
-/// Material makes from teal, #009688.
-pub const GREEN: Color32 = Color32::from_rgb(0x00, 0x6A, 0x60);
+/// The colour of LoFile, for what is to be clicked or is switched on.
+pub const VIOLET: Color32 = Color32::from_rgb(0x6D, 0x28, 0xD9);
 
 /// The colours of the light or the dark theme.
 pub struct Pal {
@@ -21,44 +20,60 @@ pub struct Pal {
     pub soft: Color32,
     pub green: Color32,
     pub amber: Color32,
+    pub star: Color32,
     pub red: Color32,
     pub blue: Color32,
 }
 
 /// The colours for the theme in use.
 pub fn pal(ui: &Ui) -> Pal {
+    colours(ui.visuals().dark_mode)
+}
+
+fn colours(dark: bool) -> Pal {
     let c = Color32::from_rgb;
-    if ui.visuals().dark_mode {
+    if dark {
         Pal {
-            back: c(0x0E, 0x15, 0x13),
-            side: c(0x09, 0x0F, 0x0E),
-            card: c(0x1A, 0x21, 0x20),
-            line: c(0x3F, 0x49, 0x47),
-            text: c(0xDD, 0xE4, 0xE1),
-            dim: c(0xBE, 0xC9, 0xC6),
-            accent: c(0x82, 0xD5, 0xC8),
-            soft: c(0x00, 0x50, 0x48),
+            back: c(0x13, 0x10, 0x1A),
+            side: c(0x0D, 0x0B, 0x12),
+            card: c(0x1E, 0x1A, 0x28),
+            line: c(0x44, 0x3C, 0x55),
+            text: c(0xE8, 0xE3, 0xF0),
+            dim: c(0xC1, 0xB8, 0xCF),
+            accent: c(0xC4, 0xA7, 0xFB),
+            soft: c(0x4A, 0x24, 0x88),
             green: c(0x4A, 0xDE, 0x80),
             amber: c(0xFB, 0xBF, 0x24),
+            star: c(0xFB, 0xBF, 0x24),
             red: c(0xFF, 0xB4, 0xAB),
             blue: c(0x60, 0xA5, 0xFA),
         }
     } else {
         Pal {
-            back: c(0xF4, 0xFB, 0xF8),
-            side: c(0xE9, 0xEF, 0xED),
+            back: c(0xF9, 0xF7, 0xFC),
+            side: c(0xF0, 0xEC, 0xF7),
             card: Color32::WHITE,
-            line: c(0xDD, 0xE4, 0xE1),
-            text: c(0x16, 0x1D, 0x1C),
-            dim: c(0x3F, 0x49, 0x47),
-            accent: c(0x00, 0x6A, 0x60),
-            soft: c(0xCC, 0xE8, 0xE2),
+            line: c(0xE4, 0xDE, 0xEE),
+            text: c(0x1B, 0x17, 0x23),
+            dim: c(0x52, 0x4A, 0x60),
+            accent: c(0x6D, 0x28, 0xD9),
+            soft: c(0xEA, 0xDF, 0xFC),
             green: c(0x15, 0x80, 0x3D),
             amber: c(0xB4, 0x53, 0x09),
+            star: c(0xD9, 0x77, 0x06),
             red: c(0xBA, 0x1A, 0x1A),
             blue: c(0x1D, 0x4E, 0xD8),
         }
     }
+}
+
+/// Buttons: at rest, under the mouse and pressed.
+const LIGHT_BUTTONS: [u32; 3] = [0xEADFFC, 0xDDCCF9, 0xCFB9F5];
+const DARK_BUTTONS: [u32; 3] = [0x3B2F55, 0x493A69, 0x57467C];
+
+fn hex(v: u32) -> Color32 {
+    let [_, r, g, b] = v.to_be_bytes();
+    Color32::from_rgb(r, g, b)
 }
 
 /// The bold font.
@@ -95,55 +110,31 @@ pub fn setup(ctx: &Context) {
     fonts.families.insert(FontFamily::Name("bold".into()), b);
     ctx.set_fonts(fonts);
     ctx.options_mut(|o| o.fallback_theme = Theme::Light);
-    // Buttons: at rest, under the mouse and pressed.
-    ctx.style_mut_of(Theme::Light, |s| {
-        let c = Color32::from_rgb;
-        let w = &mut s.visuals.widgets;
-        (
-            w.inactive.weak_bg_fill,
-            w.hovered.weak_bg_fill,
-            w.active.weak_bg_fill,
-        ) = (
-            c(0xCC, 0xE8, 0xE2),
-            c(0xB9, 0xDD, 0xD5),
-            c(0xA6, 0xD1, 0xC8),
-        );
-        w.open.weak_bg_fill = c(0xB9, 0xDD, 0xD5);
-    });
-    ctx.style_mut_of(Theme::Dark, |s| {
-        let c = Color32::from_rgb;
-        let w = &mut s.visuals.widgets;
-        (
-            w.inactive.weak_bg_fill,
-            w.hovered.weak_bg_fill,
-            w.active.weak_bg_fill,
-        ) = (
-            c(0x33, 0x4B, 0x47),
-            c(0x3E, 0x5A, 0x55),
-            c(0x4A, 0x69, 0x63),
-        );
-        w.open.weak_bg_fill = c(0x3E, 0x5A, 0x55);
-    });
-    // Text boxes need an edge to be seen on a card.
-    for (theme, back, edge) in [
-        (Theme::Light, [0xF4, 0xFB, 0xF8], [0x6F, 0x79, 0x77]),
-        (Theme::Dark, [0x0E, 0x15, 0x13], [0x89, 0x93, 0x90]),
+    for (theme, buttons, edge) in [
+        (Theme::Light, LIGHT_BUTTONS, 0x7E7590),
+        (Theme::Dark, DARK_BUTTONS, 0x9389A6),
     ] {
+        let p = colours(theme == Theme::Dark);
         ctx.style_mut_of(theme, |s| {
-            let c = |v: [u8; 3]| Color32::from_rgb(v[0], v[1], v[2]);
-            s.visuals.text_edit_bg_color = Some(c(back));
-            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, c(edge));
-        });
-    }
-    // Plain text is as dark as the names in bold.
-    for (theme, ink) in [
-        (Theme::Light, [0x16, 0x1D, 0x1C]),
-        (Theme::Dark, [0xDD, 0xE4, 0xE1]),
-    ] {
-        let [r, g, b] = ink;
-        ctx.style_mut_of(theme, |s| {
-            s.visuals.widgets.noninteractive.fg_stroke.color =
-                Color32::from_rgb(r, g, b)
+            let [rest, hover, press] = buttons.map(hex);
+            let w = &mut s.visuals.widgets;
+            w.inactive.weak_bg_fill = rest;
+            w.hovered.weak_bg_fill = hover;
+            w.open.weak_bg_fill = hover;
+            w.active.weak_bg_fill = press;
+            // Plain text and buttons are as dark as the names in bold.
+            for w in [
+                &mut w.noninteractive,
+                &mut w.inactive,
+                &mut w.hovered,
+                &mut w.active,
+                &mut w.open,
+            ] {
+                w.fg_stroke.color = p.text
+            }
+            // Text boxes need an edge to be seen on a card.
+            w.inactive.bg_stroke = Stroke::new(1.0, hex(edge));
+            s.visuals.text_edit_bg_color = Some(p.back);
         });
     }
     ctx.all_styles_mut(|s| {
@@ -167,7 +158,7 @@ pub fn setup(ctx: &Context) {
         ] {
             w.corner_radius = CornerRadius::same(8);
         }
-        v.selection.bg_fill = GREEN;
+        v.selection.bg_fill = VIOLET;
         v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
     });
 }
@@ -197,7 +188,7 @@ pub fn dim(ui: &mut Ui, text: impl Into<String>) {
 pub fn primary(ui: &mut Ui, text: &str) -> Response {
     ui.add(
         Button::new(RichText::new(text).color(Color32::WHITE).font(bold(14.0)))
-            .fill(GREEN)
+            .fill(VIOLET)
             .corner_radius(9),
     )
 }
@@ -210,7 +201,7 @@ pub fn switch(ui: &mut Ui, on: bool, name: &str) -> Response {
     });
     let part = ui.ctx().animate_bool(resp.id, on);
     let p = pal(ui);
-    let back = p.dim.gamma_multiply(0.55).lerp_to_gamma(GREEN, part);
+    let back = p.dim.gamma_multiply(0.55).lerp_to_gamma(VIOLET, part);
     ui.painter().rect_filled(r, 13.0, back);
     let x = lerp(r.left() + 13.0..=r.right() - 13.0, part);
     ui.painter()
@@ -224,4 +215,54 @@ pub fn switch(ui: &mut Ui, on: bool, name: &str) -> Response {
         );
     }
     resp
+}
+
+/// A box to tick. The one of egui is grey, also when it is ticked.
+pub fn tick(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
+    let resp = ui.checkbox(on, text);
+    if *on {
+        let size = ui.spacing().icon_width;
+        let c = pos2(resp.rect.left() + size / 2.0, resp.rect.center().y);
+        let r = Rect::from_center_size(c, Vec2::splat(size + 1.0));
+        let paint = ui.painter();
+        paint.rect_filled(r, 4.0, VIOLET);
+        let way = [vec2(-3.5, 0.0), vec2(-1.0, 3.0), vec2(4.0, -3.0)];
+        let pen = Stroke::new(1.8, Color32::WHITE);
+        paint.add(Shape::line(way.map(|d| c + d).to_vec(), pen));
+    }
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How well one colour can be read on another, from 1 to 21, as the
+    /// guidelines for web pages measure it. They ask for 4.5.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |c: Color32| {
+            let [r, g, b, _] = Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn everything_can_be_read() {
+        assert!(contrast(Color32::WHITE, Color32::BLACK) > 20.9);
+        assert!(contrast(Color32::WHITE, VIOLET) >= 4.5);
+        for (dark, buttons) in [(false, LIGHT_BUTTONS), (true, DARK_BUTTONS)] {
+            let p = colours(dark);
+            for back in [p.back, p.card] {
+                for ink in [p.text, p.dim, p.accent, p.green, p.red] {
+                    let c = contrast(ink, back);
+                    assert!(c >= 4.5, "{ink:?} on {back:?}: {c}");
+                }
+            }
+            for back in buttons.map(hex) {
+                assert!(contrast(p.text, back) >= 4.5, "{back:?}");
+            }
+        }
+    }
 }
