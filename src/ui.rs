@@ -7,6 +7,7 @@
 use crate::art::Mood;
 use crate::engine::{Ask, Cmd, Engine, Move, Peer, Stage, View, Wake};
 use crate::files;
+use crate::licences::{self, Part};
 use crate::store::{login, Favorite, Settings};
 use crate::theme::*;
 use crate::tray::{Look, Tray, TrayEvent};
@@ -109,6 +110,10 @@ pub struct Gui {
     /// Where the settings are kept. None: they are not, for tests.
     pub place: Option<PathBuf>,
     editing: Option<Editing>,
+    /// The page about the program, on top of the settings.
+    about: bool,
+    /// Whose licence is shown, on top of that.
+    reading: Option<&'static Part>,
     /// Asks whether this device shall be a favorite.
     starring: Option<Favorite>,
     /// The PIN for another device, while it is being typed.
@@ -322,6 +327,21 @@ fn middle(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// The sentence for a screen reader tells whose licence it is.
+fn licence_link(ui: &mut Ui, whose: &str) -> Response {
+    let link = ui.link("Licence");
+    link.widget_info(|| {
+        let text = format!("Licence of {whose}");
+        WidgetInfo::labeled(Role::Link, true, text)
+    });
+    link
+}
+
+fn back(ui: &mut Ui) -> bool {
+    let clicked = primary(ui, "Back").clicked();
+    clicked || ui.input(|i| i.key_pressed(Key::Escape))
+}
+
 fn dim_label(ui: &mut Ui, text: &str) -> Response {
     let ink = pal(ui).dim;
     ui.label(RichText::new(text).color(ink).size(13.0))
@@ -355,6 +375,8 @@ impl Gui {
             settings,
             place: None,
             editing: None,
+            about: false,
+            reading: None,
             starring: None,
             typed_pin: String::new(),
             untold: vec![],
@@ -479,7 +501,8 @@ impl Gui {
         let list = v.asks.is_empty()
             && pin.is_none()
             && self.starring.is_none()
-            && self.editing.is_none();
+            && self.editing.is_none()
+            && !self.about;
         let margin = Margin {
             right: if list { 4 } else { 18 },
             ..Margin::same(18)
@@ -494,6 +517,12 @@ impl Gui {
             }
             if self.starring.is_some() {
                 return self.star(ui);
+            }
+            if let Some(p) = self.reading {
+                return self.licence(ui, p);
+            }
+            if self.about {
+                return self.about(ui);
             }
             if self.editing.is_some() {
                 return self.options(ui);
@@ -802,7 +831,7 @@ impl Gui {
             self.engine.send(Cmd::Drop(m.id))
         }
         if open {
-            self.open_folder()
+            self.visit(self.settings.folder.clone())
         }
         if again {
             self.engine.send(Cmd::Drop(m.id));
@@ -810,10 +839,9 @@ impl Gui {
         }
     }
 
-    fn open_folder(&mut self) {
-        let run = std::process::Command::new("xdg-open")
-            .arg(&self.settings.folder)
-            .spawn();
+    /// Opens a folder or a web page.
+    fn visit(&mut self, what: impl AsRef<std::ffi::OsStr>) {
+        let run = std::process::Command::new("xdg-open").arg(what).spawn();
         match run {
             // Somebody has to wait for it, or it stays as a zombie.
             Ok(mut c) => {
@@ -934,7 +962,11 @@ impl Gui {
             self.unstar(&id)
         }
         ui.add_space(8.0);
-        done |= primary(ui, "Done").clicked();
+        row(
+            ui,
+            |ui| done |= primary(ui, "Done").clicked(),
+            |ui| self.about = ui.link("About and licences").clicked(),
+        );
         done |= ui.input(|i| i.key_pressed(Key::Escape));
         if folder {
             self.choose(Choose::Folder(self.settings.folder.clone()))
@@ -951,6 +983,106 @@ impl Gui {
         let pin = files::line(e.pin.trim());
         s.pin = (e.needs_pin && !pin.is_empty()).then_some(pin);
         self.change(s)
+    }
+
+    fn about(&mut self, ui: &mut Ui) {
+        ui.label(RichText::new("About LoFile").font(bold(20.0)));
+        ui.add_space(8.0);
+        card(ui, |ui| {
+            let name = concat!("LoFile ", env!("CARGO_PKG_VERSION"));
+            ui.label(RichText::new(name).font(bold(15.0)));
+            dim_label(ui, "© 2026 Himanshu Chauhan, MIT OR Apache-2.0");
+        });
+        ui.add_space(8.0);
+        let mut page = None;
+        card(ui, |ui| {
+            let title = "Uses the LocalSend protocol and engine";
+            ui.label(RichText::new(title).font(bold(15.0)));
+            dim_label(ui, "© 2022-2026 Tien Nam Do, Apache License 2.0");
+            ui.label("Thank you, LocalSend team!");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                if ui.link("localsend.org").clicked() {
+                    page = Some("https://localsend.org")
+                }
+                if ui.link("GitHub").clicked() {
+                    page = Some("https://github.com/localsend/localsend")
+                }
+                if licence_link(ui, "LocalSend").clicked() {
+                    self.reading = licences::localsend()
+                }
+            });
+        });
+        if let Some(p) = page {
+            self.visit(p)
+        }
+        ui.add_space(8.0);
+        let parts = licences::parts();
+        let room = ui.available_height() - 110.0;
+        card(ui, |ui| {
+            ui.label(RichText::new("Libraries and fonts").font(bold(15.0)));
+            ScrollArea::vertical()
+                .auto_shrink(false)
+                .max_height(room.max(80.0))
+                .show_rows(ui, 38.0, parts.len(), |ui, rows| {
+                    ui.set_max_width(ui.available_width() - 14.0);
+                    for p in &parts[rows] {
+                        self.part(ui, p)
+                    }
+                });
+        });
+        ui.add_space(8.0);
+        if back(ui) {
+            self.about = false
+        }
+    }
+
+    /// One library in the list, always as high as all others.
+    fn part(&mut self, ui: &mut Ui, p: &'static Part) {
+        let size = vec2(ui.available_width(), 38.0);
+        let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+        let ui = &mut ui.new_child(UiBuilder::new().max_rect(r));
+        let ink = pal(ui).dim;
+        row(
+            ui,
+            |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    short(ui, RichText::new(p.name));
+                    short(ui, RichText::new(p.licence).color(ink).size(12.0))
+                });
+            },
+            |ui| {
+                if licence_link(ui, p.name).clicked() {
+                    self.reading = Some(p)
+                }
+            },
+        );
+    }
+
+    /// The whole licence of one library.
+    fn licence(&mut self, ui: &mut Ui, p: &Part) {
+        ui.label(RichText::new(p.name).font(bold(20.0)));
+        dim_label(ui, p.licence);
+        if p.system {
+            dim_label(ui, "Part of your system, not of LoFile.");
+        }
+        ui.add_space(8.0);
+        let room = ui.available_height() - 84.0;
+        card(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt(p.name)
+                .auto_shrink(false)
+                .max_height(room.max(80.0))
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width() - 14.0);
+                    ui.label(RichText::new(&p.text).size(13.0));
+                });
+        });
+        ui.add_space(8.0);
+        if back(ui) {
+            self.reading = None
+        }
     }
 
     /// Tells about files from favorites, which came without a question.
@@ -1053,6 +1185,11 @@ impl Gui {
                     needs_pin: true,
                     pin: "4821".into(),
                 })
+            }
+            "about" => self.about = true,
+            "licence" => {
+                self.about = true;
+                self.reading = licences::localsend()
             }
             "star" => {
                 self.starring = Some(Favorite {

@@ -32,6 +32,13 @@ Sending text messages, and links for a browser.
 
 This is an early version.
 
+## Licences
+
+All libraries and fonts in LoFile, with their copyright notices and licences:
+in the window under Settings, "About and licences", in a terminal with
+`lofile --licenses`, and in [assets/LICENCES.txt](assets/LICENCES.txt).
+
+LoFile itself:
 MIT OR Apache-2.0
 
 > [!NOTE]

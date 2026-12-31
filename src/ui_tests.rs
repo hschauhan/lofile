@@ -218,6 +218,27 @@ fn settings() {
 }
 
 #[test]
+fn copyright_and_licences_can_be_read() {
+    let mut t = window(peers(), vec![]);
+    t.click("Settings");
+    t.click("About and licences");
+    assert!(t.sees("© 2022-2026 Tien Nam Do, Apache License 2.0"));
+    // The first of the list is LoFile itself.
+    let first = &crate::licences::parts()[0];
+    assert!(t.sees(first.name));
+    t.click(&format!("Licence of {}", first.name));
+    assert!(t.sees(&first.text));
+    t.click("Back");
+    t.click("Licence of LocalSend");
+    assert!(t.sees(&crate::licences::localsend().unwrap().text));
+    assert!(!t.sees("Libraries and fonts"));
+    t.click("Back");
+    t.click("Back");
+    t.click("Done");
+    assert!(t.sees("Nearby"));
+}
+
+#[test]
 fn an_empty_place_says_what_to_do() {
     let mut t = window(View::default(), vec![]);
     let text = "Nobody yet. Open LocalSend on the other device, in the same \

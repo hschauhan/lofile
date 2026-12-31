@@ -18,7 +18,8 @@ list_icons() {
 
 if [ "${1:-}" = --undo ]; then
 	rm -f $P/bin/lofile $P/share/applications/lofile.desktop \
-		$icons/scalable/apps/lofile.svg
+		$icons/scalable/apps/lofile.svg $P/share/doc/lofile/LICENCES.txt
+	[ ! -d $P/share/doc/lofile ] || rmdir $P/share/doc/lofile || true
 	list_icons
 	echo "Removed. The settings stay in ~/.config/lofile."
 	exit
@@ -28,10 +29,11 @@ fi
 	echo "Build it first: cargo build --release"
 	exit 1
 }
-mkdir -p $P/share/applications $icons/scalable/apps
+mkdir -p $P/share/doc/lofile $P/share/applications $icons/scalable/apps
 install -m 755 target/release/lofile $P/bin/lofile
 install -m 644 etc/lofile.desktop $P/share/applications/lofile.desktop
 install -m 644 assets/lofile.svg $icons/scalable/apps/lofile.svg
+install -m 644 assets/LICENCES.txt $P/share/doc/lofile/LICENCES.txt
 list_icons
 echo "Installed. LoFile is in the menu."
 echo "To remove it: $0 --undo"

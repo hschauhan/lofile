@@ -8,7 +8,7 @@ use localsend::multicast::DEFAULT_PORT;
 use lofile::art::{pixels, Mood};
 use lofile::engine::{Engine, Setup, Wake};
 use lofile::store::{self, Favorite, Identity, Settings};
-use lofile::{once, theme, tray, ui};
+use lofile::{licences, once, theme, tray, ui};
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -17,7 +17,8 @@ const HELP: &str = "\
 LoFile sends files to nearby phones and computers. Works with LocalSend.
 
   lofile            opens the window
-  lofile --hidden   starts in the tray";
+  lofile --hidden   starts in the tray
+  lofile --licenses shows the copyright and licence of everything in it";
 
 /// Made-up devices, for pictures. LOFILE_SHOW: "ask", or nothing.
 #[cfg(debug_assertions)]
@@ -76,6 +77,12 @@ fn main() -> ExitCode {
     let has = |a: &str| args.iter().any(|b| a == b);
     let demo = cfg!(debug_assertions) && has("--demo");
     let known = |a: &String| a == "--hidden" || demo && a == "--demo";
+    if has("--licenses") || has("--licences") {
+        use std::io::Write;
+        // Not println: whoever reads it may stop early, as in "| head".
+        let _ = std::io::stdout().write_all(licences::TEXT.as_bytes());
+        return ExitCode::SUCCESS;
+    }
     if !args.iter().all(known) {
         let asked = has("--help") || has("-h");
         println!("{HELP}");

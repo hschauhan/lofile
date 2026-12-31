@@ -2115,6 +2115,7 @@ dependencies = [
  "mime_guess",
  "pem",
  "rfd",
+ "serde_json",
  "tokio",
  "tokio-util",
  "uuid",

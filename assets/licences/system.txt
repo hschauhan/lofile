@@ -1,0 +1,21 @@
+FreeBSD base (libc, libthr, libm, libgcc_s)
+    BSD-2-Clause and others, The FreeBSD Project
+    = FreeBSD
+GTK 3 (libgtk-3)
+    LGPL-2.1-or-later, The GTK Team
+    = LGPL-2.1
+GLib (libglib-2.0)
+    LGPL-2.1-or-later, The GLib developers
+    = LGPL-2.1
+libglvnd (libGL, libEGL)
+    MIT, NVIDIA Corporation and others
+    = libglvnd
+X11 (libX11, libX11-xcb, libXcursor, libXi, libXrender)
+    MIT, X.Org Foundation and others
+    = X11 Xcursor Xi Xrender
+Wayland (libwayland-client, libwayland-egl)
+    MIT, The Wayland developers
+    = Wayland
+xkbcommon (libxkbcommon, libxkbcommon-x11)
+    MIT, The xkbcommon developers
+    = xkbcommon

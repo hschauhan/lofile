@@ -135,6 +135,7 @@ pub fn setup(ctx: &Context) {
             // Text boxes need an edge to be seen on a card.
             w.inactive.bg_stroke = Stroke::new(1.0, hex(edge));
             s.visuals.text_edit_bg_color = Some(p.back);
+            s.visuals.hyperlink_color = p.accent;
         });
     }
     ctx.all_styles_mut(|s| {

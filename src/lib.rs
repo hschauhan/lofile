@@ -7,6 +7,7 @@
 pub mod art;
 pub mod engine;
 pub mod files;
+pub mod licences;
 pub mod net;
 pub mod once;
 pub mod send;
