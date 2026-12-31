@@ -30,13 +30,19 @@ If you use a firewall, let in port 53317, both TCP and UDP.
 
 Sending text messages, and links for a browser.
 
-## LocalSend
-
-LoFile is an independent program, not made or endorsed by the LocalSend team.
-Finding devices, encryption and transfers are done by LocalSend's own engine
-(`packages/core`, Apache-2.0), which is used unchanged. How LoFile drives it
-follows LocalSend's command line program.
-
 This is an early version.
 
 MIT OR Apache-2.0
+
+> [!NOTE]
+> **LoFile uses the LocalSend protocol.** Finding devices, encryption and
+> transfers are done by LocalSend's own engine (`packages/core`, Apache-2.0),
+> which is used unchanged.
+>
+> Many thanks to the LocalSend team and everybody who contributes to it.
+> Without their work, LoFile would not exist.
+>
+> Website: [localsend.org](https://localsend.org)<br>
+> GitHub: [localsend/localsend](https://github.com/localsend/localsend)
+>
+> LoFile is an independent program, not made or endorsed by the LocalSend team.
