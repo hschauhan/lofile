@@ -44,7 +44,7 @@ pub enum Cmd {
     /// Look whether the listed devices are still there.
     Check,
     /// Look at one address.
-    Knock(String, u16),
+    Knock(String, u16, ProtocolType),
     Send(String, Vec<PathBuf>),
     /// The PIN for a transfer that waits for it.
     Pin(u64, String),
@@ -518,12 +518,11 @@ impl Loop {
         match c {
             Cmd::Search => self.search(),
             Cmd::Check => self.check(),
-            Cmd::Knock(host, port) => {
+            Cmd::Knock(host, port, protocol) => {
                 if let Some(n) = &self.net {
                     let d = n.discovery.clone();
                     tokio::spawn(async move {
-                        let _ =
-                            d.discover(&host, port, ProtocolType::Https).await;
+                        let _ = d.discover(&host, port, protocol).await;
                     });
                 }
             }

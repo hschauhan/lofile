@@ -12,6 +12,9 @@ The first release.
   or LoFile, and receive files from them. No account, no cloud.
 - **It finds the others by itself**, in networks with IPv4, with only IPv6, and
   without a router.
+- **Always encrypted.** LoFile sends only to a device that proves with its
+  certificate who it is. If somebody has switched off encryption in LocalSend,
+  LoFile sends nothing there and says why.
 - **It asks before it saves anything.** The files of a favorite are saved
   without a question.
 - **A PIN** that others must enter before they can send you something.

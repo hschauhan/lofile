@@ -123,12 +123,18 @@ impl Job {
         let title = files::title(items.iter().map(|i| i.name.as_str()));
         self.tell(Step::Offered { title, total }).await;
 
-        let channel = self.to.get_best_channel().ok_or("It has no address")?;
+        // Without encryption, a device cannot show its certificate: anybody
+        // could say that it is this one, and get the files.
+        let encrypted = self.to.get_ranked_channels().into_iter().find(|c| {
+            c.http().is_some_and(|h| h.protocol == ProtocolType::Https)
+        });
+        let channel = encrypted.ok_or(
+            "Encryption is off there. Switch it on in LocalSend's settings.",
+        )?;
         let DeviceChannel::Http(http) = channel;
         let finger = &self.to.device.fingerprint;
-        let pin =
-            (http.protocol == ProtocolType::Https).then(|| finger.clone());
-        let client = self.me.client(pin, None).map_err(|e| e.to_string())?;
+        let only = Some(finger.clone());
+        let client = self.me.client(only, None).map_err(|e| e.to_string())?;
 
         let offers: Vec<(FileDto, Item)> =
             items.into_iter().map(|i| (offer(&i), i)).collect();

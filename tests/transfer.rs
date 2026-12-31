@@ -4,11 +4,13 @@
 //! Real transfers between two engines on this computer. They are quiet: the
 //! network does not hear of them.
 
+use localsend::model::discovery::ProtocolType::{Http, Https};
 use lofile::engine::{Cmd, Engine, Move, Setup, Stage, View};
 use lofile::store::{Favorite, Identity, Settings};
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 struct Side {
@@ -62,7 +64,7 @@ impl Side {
     }
 
     fn meet(&self, other: &Side) -> String {
-        let knock = Cmd::Knock("127.0.0.1".into(), other.port);
+        let knock = Cmd::Knock("127.0.0.1".into(), other.port, Https);
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             self.engine.send(knock.clone());
@@ -257,7 +259,7 @@ fn a_new_name_is_told_to_others() {
         != Some("New Foo")
     {
         assert!(Instant::now() < end);
-        a.engine.send(Cmd::Knock("127.0.0.1".into(), b.port));
+        a.engine.send(Cmd::Knock("127.0.0.1".into(), b.port, Https));
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -449,4 +451,64 @@ fn trying_again_works_after_the_device_returned() {
     assert_eq!(a.ended().stage, Stage::Done);
     // That it answered is noticed too.
     a.until("listed again", |v| v.peers.len() == 1);
+}
+
+/// Says that it is the device `id`, but without encryption, so that it cannot
+/// prove it. Returns its port, and all that it was asked for.
+fn impostor(id: &str) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let body = format!(
+        r#"{{"alias":"Bar","version":"2.1","deviceType":"mobile",
+        "token":"{id}","fingerprint":"{id}","download":false,
+        "sessionId":"1","files":{{}}}}"#
+    );
+    let heard = Arc::new(Mutex::new(vec![]));
+    let all = heard.clone();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut s = stream.unwrap();
+            let mut first = [0; 4096];
+            let n = s.read(&mut first).unwrap_or(0);
+            let text = String::from_utf8_lossy(&first[..n]).into_owned();
+            all.lock().unwrap().push(text);
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (port, heard)
+}
+
+#[test]
+fn nothing_is_sent_without_encryption() {
+    // Foo knows Bar, but Bar is not there. Somebody takes its place.
+    let (mut a, b, bar) = pair("impostor");
+    drop(b);
+    a.close();
+    a.open("Foo");
+    let (port, heard) = impostor(&bar);
+    let end = Instant::now() + Duration::from_secs(10);
+    let peer = loop {
+        let knock = Cmd::Knock("127.0.0.1".into(), port, Http);
+        a.engine.send(knock);
+        std::thread::sleep(Duration::from_millis(100));
+        if let Some(p) = a.engine.view().peers.first() {
+            break p.clone();
+        }
+        assert!(Instant::now() < end, "never met: {heard:?}");
+    };
+    assert_eq!(peer.id, bar);
+    assert!(!peer.proven);
+    a.engine.send(Cmd::Send(bar, vec![a.file()]));
+    let end = a.ended();
+    let heard = heard.lock().unwrap().join("\n");
+    assert!(!heard.contains("prepare-upload"), "{heard}");
+    let Stage::Stopped(why) = end.stage else {
+        panic!("{:?}", end.stage)
+    };
+    assert!(why.contains("ncryption"), "{why}");
 }

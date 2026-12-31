@@ -45,7 +45,7 @@ If you use a firewall, let in port 53317, both TCP and UDP.
 
 LoFile needs Rust 1.95 or later.
 
-    pkg install git rust gtk3 dbus libnotify xdg-utils
+    pkg install git rust pkgconf gtk3 dbus libnotify xdg-utils
     git clone https://github.com/hschauhan/lofile.git
     cd lofile
     cargo build --release
@@ -58,6 +58,8 @@ that first.
 
 - Both must be in the same network. A guest Wi-Fi often keeps devices apart.
 - Only one of LocalSend and LoFile can run on this computer at a time.
+- LoFile sends only encrypted. If it says "Encryption is off there", switch
+  encryption on in the settings of LocalSend on the other device.
 - Press the round arrow beside "Nearby" to look again.
 - A network with only IPv6 needs multicast. Some routers block that in Wi-Fi.
 

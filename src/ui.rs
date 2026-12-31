@@ -668,8 +668,9 @@ impl Gui {
                         .allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
                     let s = if *phone { Sign::Phone } else { Sign::Computer };
                     s.draw(ui, r.center(), pal(ui).accent);
-                    // Without a certificate, anybody could take its place.
-                    if *proven || full {
+                    // Without a certificate, anybody could take its place, also
+                    // that of a favorite.
+                    if *proven {
                         let text = match full {
                             true => "Remove from favorites",
                             false => "Make it a favorite",

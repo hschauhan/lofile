@@ -18,6 +18,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 struct Try {
+    view: std::sync::Arc<std::sync::Mutex<View>>,
     h: Harness<'static, Gui>,
     cmds: UnboundedReceiver<Cmd>,
     /// What the chooser was opened for.
@@ -55,6 +56,7 @@ fn item(stage: Stage, incoming: bool) -> Move {
 /// `brings`: the files that the chooser finds.
 fn window(v: View, brings: Vec<PathBuf>) -> Try {
     let (engine, cmds) = Engine::pretend(v);
+    let view = engine.view.clone();
     let asked = Rc::new(RefCell::new(vec![]));
     let log = asked.clone();
     let settings = Settings {
@@ -87,7 +89,12 @@ fn window(v: View, brings: Vec<PathBuf>) -> Try {
             gui,
         );
     h.run_steps(3);
-    Try { h, cmds, asked }
+    Try {
+        h,
+        cmds,
+        asked,
+        view,
+    }
 }
 
 impl Try {
@@ -284,6 +291,20 @@ fn only_a_proven_device_can_be_a_favorite() {
     v.peers[0].proven = false;
     let t = window(v, vec![]);
     assert!(t.sees("Send") && !t.sees("Make it a favorite"));
+}
+
+#[test]
+fn nobody_can_pretend_to_be_a_favorite() {
+    let mut v = peers();
+    let mut t = window(v.clone(), vec![]);
+    t.click("Make it a favorite");
+    t.click("Yes");
+    assert!(t.sees("Remove from favorites"));
+    // The same device, but this time without a certificate.
+    v.peers[0].proven = false;
+    *t.view.lock().unwrap() = v;
+    t.h.run_steps(2);
+    assert!(!t.sees("Remove from favorites"));
 }
 
 #[test]
