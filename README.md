@@ -57,6 +57,7 @@ that first.
 ## They don't find each other?
 
 - Both must be in the same network. A guest Wi-Fi often keeps devices apart.
+- Both need IPv4, or both need IPv6. LoFile uses all that this computer has.
 - Only one of LocalSend and LoFile can run on this computer at a time.
 - LoFile sends only encrypted. If it says "Encryption is off there", switch
   encryption on in the settings of LocalSend on the other device.
@@ -65,7 +66,10 @@ that first.
 
 ## What it does not do yet
 
-Sending text messages, and links for a browser.
+- Sending text messages, and links for a browser.
+- Several transfers from others at once: while LoFile receives files, or a
+  question waits for your answer, everybody else is told that it is busy. That
+  goes for favorites too.
 
 ## Pictures
 
