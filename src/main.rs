@@ -18,6 +18,7 @@ LoFile sends files to nearby phones and computers. Works with LocalSend.
 
   lofile            opens the window
   lofile --hidden   starts in the tray
+  lofile --version  shows the version
   lofile --licenses shows the copyright and licence of everything in it";
 
 /// Made-up devices, for pictures. LOFILE_SHOW: "ask", or nothing.
@@ -77,6 +78,10 @@ fn main() -> ExitCode {
     let has = |a: &str| args.iter().any(|b| a == b);
     let demo = cfg!(debug_assertions) && has("--demo");
     let known = |a: &String| a == "--hidden" || demo && a == "--demo";
+    if has("--version") {
+        println!("LoFile {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if has("--licenses") || has("--licences") {
         use std::io::Write;
         // Not println: whoever reads it may stop early, as in "| head".
