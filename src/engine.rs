@@ -20,9 +20,8 @@ use localsend::http::server::v2::{
 };
 use localsend::model::discovery::{DeviceType, ProtocolType};
 use localsend::model::transfer::FileDto;
-use localsend::util::interface::{local_interface_addresses, InterfaceFilter};
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -257,7 +256,7 @@ struct Loop {
     view: View,
     net: Option<Net>,
     /// The network was started with these addresses.
-    addresses: Vec<Ipv4Addr>,
+    addresses: Vec<Address>,
     /// When to look at the network again.
     look: Instant,
     /// The name or the PIN has changed: start again when nothing is going on.
@@ -273,10 +272,32 @@ struct Loop {
     notes: (mpsc::Sender<Note>, mpsc::Receiver<Note>),
 }
 
-fn addresses() -> Vec<Ipv4Addr> {
-    let all = local_interface_addresses(&InterfaceFilter::default());
-    let mut all = all.unwrap_or_default();
+/// What the network depends on: a change means that it has to start again.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Address {
+    V4(Ipv4Addr),
+    /// The connection, and the network it is in. Not the whole address: many
+    /// computers take a new one every day, and that changes nothing here.
+    V6(Option<u32>, u64),
+}
+
+fn address(ip: IpAddr, connection: Option<u32>) -> Option<Address> {
+    let network = |ip: Ipv6Addr| (u128::from(ip) >> 64) as u64;
+    match ip {
+        ip if ip.is_loopback() => None,
+        IpAddr::V4(ip) => Some(Address::V4(ip)),
+        IpAddr::V6(ip) => Some(Address::V6(connection, network(ip))),
+    }
+}
+
+fn addresses() -> Vec<Address> {
+    let all = if_addrs::get_if_addrs().unwrap_or_default();
+    let mut all: Vec<_> = all
+        .iter()
+        .filter_map(|i| address(i.ip(), i.index))
+        .collect();
     all.sort();
+    all.dedup();
     all
 }
 
@@ -442,7 +463,14 @@ impl Loop {
             .flat_map(|d| d.channels.keys())
             .filter_map(|c| c.http().cloned())
             .collect();
-        let (ips, port) = (self.addresses.clone(), self.me.port);
+        // Trying every address is possible only with IPv4. With IPv6, devices
+        // are found by multicast alone.
+        let v4 = |a: &Address| match a {
+            Address::V4(ip) => Some(*ip),
+            Address::V6(..) => None,
+        };
+        let ips = self.addresses.iter().filter_map(v4).collect();
+        let port = self.me.port;
         tokio::spawn(async move {
             let _ = d
                 .discover_staged(
@@ -955,4 +983,32 @@ impl Loop {
 fn sum(files: &HashMap<String, FileDto>) -> u64 {
     // The sizes come from another device: they may not even fit.
     files.values().fold(0, |n, f| n.saturating_add(f.size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(ip: &str, connection: u32) -> Option<Address> {
+        address(ip.parse().unwrap(), Some(connection))
+    }
+
+    #[test]
+    fn a_new_ipv6_network_is_a_change() {
+        assert_ne!(at("2001:db8:1::5", 1), at("2001:db8:2::5", 1));
+        assert_ne!(at("fe80::5", 1), at("fe80::5", 2));
+        assert!(at("fe80::5", 1).is_some());
+    }
+
+    #[test]
+    fn another_ipv6_address_in_the_same_network_is_no_change() {
+        assert_eq!(at("2001:db8:1::5", 1), at("2001:db8:1:0:9::7", 1));
+    }
+
+    #[test]
+    fn ipv4_addresses_count_and_this_computer_itself_does_not() {
+        assert_ne!(at("192.0.2.1", 1), at("192.0.2.2", 1));
+        assert_eq!(at("127.0.0.1", 1), None);
+        assert_eq!(at("::1", 1), None);
+    }
 }

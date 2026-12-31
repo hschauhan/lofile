@@ -9,6 +9,9 @@ description = "Sends files to nearby phones and computers, works with LocalSend"
 anyhow = "1"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 futures-util = "0.3"
+# The engine uses the same library. With "link-local" both also see networks
+# without a router, where devices have only an fe80:: address.
+if-addrs = { version = "0.15", features = ["link-local"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 ksni = { version = "0.3.9", features = ["blocking"] }
 libc = "0.2"
