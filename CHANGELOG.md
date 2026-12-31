@@ -2,7 +2,7 @@
 
 Two things about each release: what's new, and what's fixed.
 
-## 0.1.0-alpha.1 (not released yet)
+## 0.1.0-alpha.1 (2026-12-31)
 
 The first release.
 
