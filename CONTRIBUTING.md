@@ -42,11 +42,11 @@ used unchanged. If something is wrong in it, please report it there.
 
 ## How a release is made
 
-1. A pull request "Release 0.1.0-alpha.1" puts the date into the changelog and
+1. A pull request "Release 0.1.0-alpha.2" puts the date into the changelog and
    the new version into the README.
-2. The tag `v0.1.0-alpha.1` goes on that commit. The packages are built from the
+2. The tag `v0.1.0-alpha.2` goes on that commit. The packages are built from the
    tag, and it never changes.
-3. The very next commit is "Start 0.1.0-alpha.2". It raises the version number
+3. The very next commit is "Start 0.1.0-alpha.3". It raises the version number
    and begins a new entry in the changelog. Nothing else is merged between the
    release and this commit.
 

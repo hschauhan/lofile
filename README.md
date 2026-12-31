@@ -25,8 +25,9 @@ straight from one device to the other, encrypted.
 **This is an early version (0.1 alpha).** Hardly anybody has tried it yet, so
 please [report](https://github.com/hschauhan/lofile/issues) what goes wrong.
 
-The newest version is **0.1.0-alpha.1**. What's new and what's fixed in each
-version is in the [changelog](CHANGELOG.md).
+The newest version is 0.1.0-alpha.1. `main` is the coming **0.1.0-alpha.2**,
+which is not released yet. What's new and what's fixed in each version is in the
+[changelog](CHANGELOG.md).
 
 ## Install it
 
